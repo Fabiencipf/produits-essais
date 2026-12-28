@@ -1,0 +1,152 @@
+// Relie l'application à Supabase : connexion, données, mises à jour en direct, comptes, sauvegarde.
+(()=>{
+'use strict';
+const $=i=>document.getElementById(i),h=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const COLS=['produits','mouvements','essais','personnes','commandes'],PAGE=1000;
+const E=(e,def)=>{const m=e?.message||'',c=e?.code||'';
+  if(c==='P0001')return{msg:m};
+  if(c==='42501'||e?.status===401||e?.status===403)return{msg:"Refusé : ton compte n'a pas ce droit, ou ta connexion a expiré. Déconnecte-toi puis reconnecte-toi."};
+  if(/fetch|network|load failed/i.test(m))return{msg:'Pas de connexion internet. Vérifie le réseau et réessaie.'};
+  return{msg:def||"Enregistrement impossible. Vérifie la connexion et réessaie."}};
+let sb,moi=null;
+const css=document.createElement('style');
+css.textContent=`#cx{position:fixed;inset:0;z-index:50;overflow:auto;display:grid;place-items:center;padding:20px;background:linear-gradient(140deg,#0d4324,#1b6536 60%,#2f8a4c)}#cx[hidden]{display:none}
+#cx form,#cx .bo{background:var(--bg);color:var(--ink);border-radius:16px;border-bottom:6px solid var(--jaune);padding:26px;width:min(420px,100%);display:grid;gap:16px;box-shadow:0 12px 40px #0006}
+#cx .lo2{background:#fff;border-radius:12px;padding:8px 14px;justify-self:center}#cx .lo2 img{height:84px;width:auto;display:block}#cx h1{font-size:26px;margin:0;text-align:center}
+.cpt{display:grid;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.cpt .c{display:flex;align-items:center;gap:8px;min-height:44px}.cpt .c input{width:22px;height:22px;min-height:0}`;
+document.head.append(css);
+const cx=document.createElement('div');cx.id='cx';document.body.append(cx);
+const boite=c=>{cx.hidden=false;cx.innerHTML=c;const i=cx.querySelector('img');if(i)i.src=window.IMG?.logo||''};
+const LOGO='<span class="lo2"><img alt="CIPF"></span><h1>Produits et essais</h1>';
+
+/* ---------- connexion ---------- */
+let entre;const connecte=new Promise(r=>entre=r);
+function pageConnexion(msg=''){
+  boite(`<form novalidate>${LOGO}<label>Adresse e-mail<input id="cx-m" type="email" autocomplete="username" inputmode="email" autocapitalize="none"></label><label>Mot de passe<input id="cx-p" type="password" autocomplete="current-password"></label><p id="cx-e" class="al" role="alert">${h(msg)}</p><button class="p" type="submit">Se connecter</button><p class="mut">Mot de passe oublié ? Demande à un administrateur.</p></form>`);
+  cx.querySelector('form').addEventListener('submit',async ev=>{ev.preventDefault();const b=cx.querySelector('[type=submit]'),err=t=>{$('cx-e').textContent=t;b.disabled=false;b.textContent='Se connecter'};
+    const email=$('cx-m').value.trim(),password=$('cx-p').value;if(!email||!password)return err("Indique ton adresse e-mail et ton mot de passe.");
+    b.disabled=true;b.textContent='Connexion…';
+    const{error}=await sb.auth.signInWithPassword({email,password}).catch(error=>({error}));
+    if(error)return err(/invalid/i.test(error.message)||error.code==='invalid_credentials'?'Adresse e-mail ou mot de passe incorrect.':error.status===429?'Trop d\'essais. Attends quelques minutes.':/fetch|network|load failed/i.test(error.message)?'Pas de connexion internet.':'Connexion impossible pour le moment. Réessaie.');
+    verifier()});
+}
+async function verifier(){
+  const{data:{session}}=await sb.auth.getSession();if(!session)return pageConnexion();
+  const{data,error}=await sb.from('membres').select('id,email,nom,admin,actif').eq('id',session.user.id).maybeSingle();
+  if(error){
+    if(error.code==='PGRST301'||error.status===401){await sb.auth.signOut({scope:'local'});return pageConnexion('Ta connexion a expiré.')}
+    boite(`<div class="bo">${LOGO}<p class="al">${error.code==='42P01'||error.code==='PGRST205'?"La base n'est pas encore installée : lance le script SQL dans Supabase.":'Les données ne répondent pas. Vérifie ta connexion internet.'}</p><button class="p" id="cx-r">Réessayer</button></div>`);$('cx-r').onclick=()=>{boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);verifier()};return}
+  if(!data?.actif){boite(`<div class="bo">${LOGO}<p>Ton compte <b>${h(session.user.email)}</b> n'est pas encore activé. Demande à un administrateur de l'activer dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
+  if(!data.nom)return demanderNom(data);
+  moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu:menu};
+  if(localStorage.getItem('cipf:compte')!==data.id){localStorage.setItem('cipf:compte',data.id);localStorage.setItem('cipf:qui',JSON.stringify(data.nom))}
+  cx.hidden=true;cx.innerHTML='';entre();
+}
+function demanderNom(m){
+  if(!m.admin){boite(`<div class="bo">${LOGO}<p>Il manque ton nom sur ton compte. Demande à un administrateur de le compléter dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
+  boite(`<form novalidate>${LOGO}<p>Bienvenue. Comment ton nom doit-il apparaître dans les fiches de stockage ?</p><label>Nom et initiale du prénom<input id="cx-n" autocomplete="off"></label><p id="cx-e" class="al" role="alert"></p><button class="p" type="submit">Continuer</button></form>`);
+  cx.querySelector('form').addEventListener('submit',async ev=>{ev.preventDefault();const n=$('cx-n').value.trim();if(!n){$('cx-e').textContent='Indique ton nom.';return}
+    const{error}=await sb.from('membres').update({nom:n}).eq('id',m.id);if(error){$('cx-e').textContent=E(error).msg;return}verifier()});
+}
+async function sortir(){
+  let n=0;try{n=JSON.parse(localStorage.getItem('cipf:file')||'[]').length}catch{}
+  if(moi&&n&&!confirm(`${n} prélèvement(s) pas encore enregistré(s). Ils partiront à la prochaine connexion sur cet appareil. Te déconnecter quand même ?`))return;
+  try{await sb.auth.signOut({scope:'local'})}catch{}
+  localStorage.removeItem('cipf:qui');localStorage.removeItem('cipf:compte');location.reload();
+}
+
+/* ---------- données ---------- */
+const T={},V={},L={},ATT=new Map(),TARD=new Map(),CH={},J={};
+for(const c of COLS){T[c]=new Map();V[c]=new Map();L[c]=[]}
+const copie=o=>structuredClone(o),cle=(c,i)=>c+'/'+i;
+let direct=false,horsLigne=false;const charge={};
+const photo=c=>({docs:[...T[c]].map(([id,d])=>({id,exists:true,data:()=>copie(d)})),metadata:{fromCache:horsLigne}});
+const dire=c=>{if(charge[c])for(const f of L[c])f(photo(c))};
+const poser=(c,i,d,v)=>{if(d===null){T[c].delete(i);V[c].delete(i)}else{T[c].set(i,d);if(v)V[c].set(i,v)}J[c]?.set(i,d)};
+async function lireTout(c){
+  const M=[];for(let de='';;){let r=sb.from('donnees').select('id,data,v').eq('col',c).order('id').limit(PAGE);if(de)r=r.gt('id',de);const{data,error}=await r;if(error)throw E(error,'Les données ne répondent pas. Vérifie la connexion.');M.push(...data);if(data.length<PAGE)return M;de=data.at(-1).id}}
+const enCours={};
+const relire=c=>enCours[c]??=(async()=>{
+  const j=J[c]=new Map();
+  try{const M=await lireTout(c),N=new Map(M.map(x=>[x.id,x]));
+    // ce qui a changé ici pendant la lecture l'emporte
+    for(const i of[...T[c].keys()])if(!N.has(i)&&!j.has(i)&&!ATT.get(cle(c,i))){T[c].delete(i);V[c].delete(i)}
+    for(const[i,x]of N)if(!j.has(i)&&!ATT.get(cle(c,i))){T[c].set(i,x.data);V[c].set(i,x.v)}
+    charge[c]=true;horsLigne=false;dire(c)}
+  finally{if(J[c]===j)delete J[c];delete enCours[c]}})();
+const toutRelire=()=>Promise.all(COLS.map(c=>relire(c))).catch(()=>{horsLigne=true;for(const c of COLS)dire(c)});
+async function relireUn(c,i){const{data,error}=await sb.from('donnees').select('data,v').eq('col',c).eq('id',i).maybeSingle();if(error)throw E(error);return data}
+async function ecouter(ev){
+  const n=ev.eventType==='DELETE'?ev.old:ev.new,c=n?.col,i=n?.id;if(!T[c])return;const k=cle(c,i);
+  if(ATT.get(k)){TARD.set(k,1);return}
+  if(ev.eventType==='DELETE'||n.data===undefined){ // vérifié dans la base : la ligne a pu être recréée depuis
+    if(ev.eventType==='DELETE'&&!T[c].has(i))return;
+    try{const d=await relireUn(c,i);if(ATT.get(k))return;poser(c,i,d?d.data:null,d?.v);dire(c)}catch{}return}
+  if(n.v<=(V[c].get(i)||0))return;
+  poser(c,i,n.data,n.v);dire(c)}
+async function agir(c,i,d,faire){ // affiché tout de suite, remis d'aplomb si la base refuse
+  const k=cle(c,i);ATT.set(k,(ATT.get(k)||0)+1);poser(c,i,d);dire(c);let ko=true;
+  try{const v=await faire();if(v)V[c].set(i,Math.max(v,V[c].get(i)||0));ko=false}
+  finally{const n=ATT.get(k)-1;n?ATT.set(k,n):ATT.delete(k);
+    if(!n&&(ko||TARD.has(k))){TARD.delete(k);try{const x=await relireUn(c,i);if(!ATT.get(k)){poser(c,i,x?x.data:null,x?.v);dire(c)}}catch{}}}}
+const doc=p=>{const s=p.indexOf('/'),c=p.slice(0,s),i=p.slice(s+1);return{
+  get:async()=>{const x=await relireUn(c,i);return{exists:!!x,data:()=>x?.data}},
+  set:d=>agir(c,i,copie(d),async()=>{const{data,error}=await sb.from('donnees').upsert({col:c,id:i,data:d},{onConflict:'col,id'}).select('v').single();if(error)throw E(error);return data.v}),
+  delete:()=>agir(c,i,null,async()=>{const{data,error}=await sb.from('donnees').delete().eq('col',c).eq('id',i).select('id');if(error)throw E(error);
+    if(!data.length&&await relireUn(c,i))throw{msg:'Seul un administrateur peut supprimer un essai ou un produit.'}}),
+  acquire:async o=>{const{data,error}=await sb.rpc('prendre_verrou',{p_id:i,p_porteur:o.holder,p_ms:o.ttlMs});if(error)throw E(error);return{acquired:data===true}}}};
+const db={doc,collection:c=>({get:async()=>{await relire(c);return photo(c)},
+  onSnapshot:(f,ko)=>{L[c].push(f);if(charge[c])f(photo(c));else relire(c).catch(()=>{const r=setInterval(()=>relire(c).then(()=>clearInterval(r),()=>{}),8000)})}})};
+function enDirect(){
+  sb.channel('cipf').on('postgres_changes',{event:'*',schema:'public',table:'donnees'},ecouter).subscribe(s=>{const a=direct;direct=s==='SUBSCRIBED';if(direct&&!a)toutRelire()});
+  // secours : tablette rallumée, réseau revenu, ou direct coupé
+  let der=Date.now();const vite=()=>{if(Date.now()-der>3000){der=Date.now();toutRelire()}};
+  document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'&&vite());addEventListener('online',vite);
+  addEventListener('offline',()=>{horsLigne=true;for(const c of COLS)dire(c)});
+  setInterval(()=>{if(!direct&&document.visibilityState==='visible')vite()},30000);
+}
+
+/* ---------- fichiers ---------- */
+const enregistrer=(nom,data,type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')=>{const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=nom;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);return{status:'saved'}};
+const dl={save:async({filename,data})=>enregistrer(filename,data)};
+
+/* ---------- mon compte, comptes de l'équipe, sauvegarde ---------- */
+const dit=t=>{const e=$('c2-e');if(e){e.className='al';e.textContent=t}},bien=t=>{const e=$('c2-e');if(e){e.className='okv';e.textContent=t}};
+const fen=document.createElement('dialog');fen.id='dlg2';fen.innerHTML='<form novalidate></form>';document.body.append(fen);
+const F=fen.querySelector('form'),fermer='<button type="button" data-x="fermer">Fermer</button>';
+let valider=null;
+F.addEventListener('submit',async e=>{e.preventDefault();if(!valider)return;const b=F.querySelector('[type=submit]');b.disabled=true;try{await valider()}catch(x){dit(x?.msg||'Impossible pour le moment. Réessaie.')}if(b.isConnected)b.disabled=false});
+F.addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(b)X[b.dataset.x]?.(b)});
+const voir=(c,ok=null)=>{F.innerHTML=c;valider=ok;if(!fen.open)fen.showModal();fen.scrollTop=0};
+const menu=()=>voir(`<h2>Mon compte</h2><p><b>${h(moi.nom)}</b><br><span class="mut">${h(moi.email)}${moi.admin?', administrateur':''}</span></p><button type="button" data-x="mdp">Changer mon mot de passe</button>${moi.admin?'<button type="button" data-x="comptes">Gérer les comptes</button><button type="button" data-x="sauver">Télécharger une sauvegarde</button><button type="button" data-x="restaurer">Remettre une sauvegarde</button>':''}<button type="button" class="r" data-x="sortir">Se déconnecter</button><p id="c2-e" role="alert"></p><div class="pied row">${fermer}</div>`);
+const X={fermer:()=>fen.close(),menu,sortir,
+  mdp:()=>voir(`<h2>Changer mon mot de passe</h2><label>Nouveau mot de passe<input id="m-1" type="password" autocomplete="new-password"></label><label>Encore une fois<input id="m-2" type="password" autocomplete="new-password"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Enregistrer</button></div>`,async()=>{
+    const a=$('m-1').value;if(a.length<8)throw{msg:'Au moins 8 caractères.'};if(a!==$('m-2').value)throw{msg:'Les deux mots de passe sont différents.'};
+    const{error}=await sb.auth.updateUser({password:a});if(error)throw{msg:error.code==='same_password'?"C'est déjà ton mot de passe actuel.":error.code==='weak_password'?'Mot de passe trop simple.':error.code==='reauthentication_needed'?'Déconnecte-toi, reconnecte-toi, puis réessaie.':'Le mot de passe n\'a pas pu être changé.'};menu();bien('Mot de passe changé.')}),
+  comptes:async()=>{const{data,error}=await sb.from('membres').select('*').order('cree');if(error)return dit(E(error).msg);
+    voir(`<h2>Comptes de l'équipe</h2><p class="mut">Un nouveau compte se crée dans Supabase (Authentication, Users, Add user). Il apparaît ensuite ici : indique son nom et coche « Actif ».</p><div>${data.map(m=>`<div class="cpt" data-id="${h(m.id)}"><b>${h(m.email)}${m.actif?'':' <span class="al">pas encore actif</span>'}</b><label>Nom dans les fiches<input data-k="nom" value="${h(m.nom)}" autocomplete="off"></label><div class="row"><label class="c"><input type="checkbox" data-k="actif" ${m.actif?'checked':''}>Actif</label><label class="c"><input type="checkbox" data-k="admin" ${m.admin?'checked':''}>Administrateur</label></div></div>`).join('')}</div><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Enregistrer</button></div>`,async()=>{
+      const N=[...F.querySelectorAll('.cpt')].map(r=>({id:r.dataset.id,nom:r.querySelector('[data-k=nom]').value.trim(),actif:r.querySelector('[data-k=actif]').checked,admin:r.querySelector('[data-k=admin]').checked})),
+        C=N.filter(n=>{const m=data.find(m=>m.id===n.id);return m.nom!==n.nom||m.actif!==n.actif||m.admin!==n.admin});
+      const v=N.find(n=>n.actif&&!n.nom);if(v)throw{msg:'Indique le nom de chaque compte actif.'};
+      // d'abord ceux qui gagnent des droits, pour ne jamais rester sans administrateur
+      for(const{id,...x}of C.sort((a,b)=>(b.admin&&b.actif)-(a.admin&&a.actif))){const{error}=await sb.from('membres').update(x).eq('id',id);if(error)throw E(error)}
+      for(const n of C)if(n.actif&&![...T.personnes.values()].some(p=>p.nom.toLowerCase()===n.nom.toLowerCase()))await db.doc('personnes/c'+n.id).set({nom:n.nom});
+      if(C.some(n=>n.id===moi.id)){location.reload();return}
+      await X.comptes();bien(C.length?'Comptes enregistrés.':'Rien à changer.')})},
+  sauver:async()=>{try{await Promise.all(COLS.map(relire));const S={application:'CIPF produits et essais',date:new Date().toISOString(),donnees:Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])]))};
+    enregistrer(`CIPF_sauvegarde_${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(S),'application/json');bien(`Sauvegarde téléchargée : ${T.produits.size} produits, ${T.essais.size} essais, ${T.mouvements.size} mouvements.`)}catch(e){dit(e?.msg||'Sauvegarde impossible.')}},
+  restaurer:()=>voir(`<h2>Remettre une sauvegarde</h2><p>Les fiches de la sauvegarde remplacent celles qui portent le même code. Ce qui a été ajouté depuis reste en place.</p><label>Fichier de sauvegarde<input id="r-f" type="file" accept=".json,application/json"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Remettre</button></div>`,async()=>{
+    const f=$('r-f').files[0];if(!f)throw{msg:'Choisis le fichier de sauvegarde.'};let S;try{S=JSON.parse(await f.text())}catch{}if(S?.application!=='CIPF produits et essais')throw{msg:"Ce fichier n'est pas une sauvegarde de cette application."};
+    const R=COLS.flatMap(col=>Object.entries(S.donnees?.[col]||{}).map(([id,data])=>({col,id,data})));if(!confirm(`Remettre ${R.length} fiches de la sauvegarde du ${new Date(S.date).toLocaleDateString('fr-BE')} ?`))return;
+    for(let i=0;i<R.length;i+=200){const{error}=await sb.from('donnees').upsert(R.slice(i,i+200),{onConflict:'col,id'});if(error)throw E(error)}
+    await toutRelire();menu();bien(`${R.length} fiches remises.`)})};
+
+/* ---------- démarrage ---------- */
+window.claude={use:async n=>{await connecte;return n==='db'?db:n==='downloads'?dl:null}};
+if(!/^https?:\/\//.test(SUPABASE_URL)||/^COLLE/.test(SUPABASE_CLE)){boite(`<div class="bo">${LOGO}<p class="al">Il reste à remplir le fichier config.js avec l'adresse et la clé de ton projet Supabase.</p></div>`);return}
+if(/^sb_secret_/.test(SUPABASE_CLE)){boite(`<div class="bo">${LOGO}<p class="al">La clé dans config.js est la clé secrète. Remplace-la par la clé « Publishable », puis supprime cette clé secrète dans Supabase : elle a été visible.</p></div>`);return}
+sb=supabase.createClient(SUPABASE_URL.trim().replace(/\/+$/,'').replace(/\/rest\/v1$/,''),SUPABASE_CLE.trim());
+boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);
+sb.auth.onAuthStateChange(e=>{if(e==='SIGNED_OUT'&&moi)location.reload()});
+connecte.then(async()=>{enDirect();try{await relire('personnes');if(![...T.personnes.values()].some(p=>p.nom.toLowerCase()===moi.nom.toLowerCase()))await db.doc('personnes/c'+moi.id).set({nom:moi.nom})}catch{}});verifier().catch(()=>pageConnexion('Connexion impossible pour le moment. Réessaie.'));
+})();
