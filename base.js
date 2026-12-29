@@ -16,7 +16,7 @@ css.textContent=`#cx{position:fixed;inset:0;z-index:50;overflow:auto;display:gri
 .cpt{display:grid;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.cpt .c{display:flex;align-items:center;gap:8px;min-height:44px}.cpt .c input{width:22px;height:22px;min-height:0}`;
 document.head.append(css);
 const cx=document.createElement('div');cx.id='cx';document.body.append(cx);
-const boite=c=>{cx.hidden=false;cx.innerHTML=c;const i=cx.querySelector('img');if(i)i.src=window.IMG?.logo||''};
+const boite=c=>{cx.hidden=false;cx.innerHTML=c;cx.firstElementChild.insertAdjacentHTML('beforeend','<p class="mut" style="text-align:center;font-size:14px">Interface réalisée par F. Renard</p>');const i=cx.querySelector('img');if(i)i.src=window.IMG?.logo||''};
 const LOGO='<span class="lo2"><img alt="CIPF"></span><h1>Produits et essais</h1>';
 
 /* ---------- connexion ---------- */
@@ -40,7 +40,12 @@ async function verifier(){
   if(!data.nom)return demanderNom(data);
   moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu:menu};
   if(localStorage.getItem('cipf:compte')!==data.id){localStorage.setItem('cipf:compte',data.id);localStorage.setItem('cipf:qui',JSON.stringify(data.nom))}
-  cx.hidden=true;cx.innerHTML='';entre();
+  boutonSortie();cx.hidden=true;cx.innerHTML='';entre();
+}
+// bouton Déconnexion dans le bandeau, à côté du nom
+function boutonSortie(){
+  if($('dcx'))return;document.body.classList.add('equipe');
+  $('qui').insertAdjacentHTML('afterend','<button id="dcx" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H6v16h8M10 12h11M17 8l4 4-4 4"/></svg>Déconnexion</button>');$('dcx').onclick=sortir;
 }
 function demanderNom(m){
   if(!m.admin){boite(`<div class="bo">${LOGO}<p>Il manque ton nom sur ton compte. Demande à un administrateur de le compléter dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
