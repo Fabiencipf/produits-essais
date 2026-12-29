@@ -1,0 +1,17 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    - cron: '17 5,11,17 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        run: |
+          curl -sS --fail-with-body --retry 3 -X POST \
+            -H "apikey: sb_publishable_nuyORqEOJ6H2x1N0kanAkg__5eMWyWp" \
+            -H "Content-Type: application/json" -d '{}' \
+            "https://xpyhkkywfrslphlvtvdy.supabase.co/rest/v1/rpc/reveil"
