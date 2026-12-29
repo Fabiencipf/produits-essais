@@ -145,7 +145,11 @@ const X={fermer:()=>fen.close(),menu,sortir,
 window.claude={use:async n=>{await connecte;return n==='db'?db:n==='downloads'?dl:null}};
 if(!/^https?:\/\//.test(SUPABASE_URL)||/^COLLE/.test(SUPABASE_CLE)){boite(`<div class="bo">${LOGO}<p class="al">Il reste à remplir le fichier config.js avec l'adresse et la clé de ton projet Supabase.</p></div>`);return}
 if(/^sb_secret_/.test(SUPABASE_CLE)){boite(`<div class="bo">${LOGO}<p class="al">La clé dans config.js est la clé secrète. Remplace-la par la clé « Publishable », puis supprime cette clé secrète dans Supabase : elle a été visible.</p></div>`);return}
-sb=supabase.createClient(SUPABASE_URL.trim().replace(/\/+$/,'').replace(/\/rest\/v1$/,''),SUPABASE_CLE.trim());
+sb=supabase.createClient(SUPABASE_URL.trim().replace(/\/+$/,'').replace(/\/rest\/v1$/,''),SUPABASE_CLE.trim(),
+  // la connexion ne dure que le temps de la fenêtre : à la prochaine ouverture, l'e-mail et le mot de passe sont redemandés
+  {auth:{storage:window.sessionStorage}});
+// connexion retenue par les versions précédentes : oubliée
+try{for(const k of Object.keys(localStorage))if(/^sb-.*auth-token/.test(k))localStorage.removeItem(k)}catch{}
 boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);
 sb.auth.onAuthStateChange(e=>{if(e==='SIGNED_OUT'&&moi)location.reload()});
 connecte.then(async()=>{enDirect();try{await relire('personnes');if(![...T.personnes.values()].some(p=>p.nom.toLowerCase()===moi.nom.toLowerCase()))await db.doc('personnes/c'+moi.id).set({nom:moi.nom})}catch{}});verifier().catch(()=>pageConnexion('Connexion impossible pour le moment. Réessaie.'));
