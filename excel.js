@@ -97,7 +97,27 @@ function liste(titre,cols,L){
   if(L.length)ws.autoFilter={from:{row:3,column:1},to:{row:3+L.length,column:cols.length}};
   return wb.xlsx.writeBuffer();
 }
-return{
+// Formulaire EN048 : le modèle du CIPF est rempli tel quel ; une feuille par tranche de 22 lignes, pour rester lisible à l’impression
+const NOTP=22;
+async function notification(n,L){
+  const pages=Math.max(1,Math.ceil(L.length/NOTP)),wb=new ExcelJS.Workbook(),oct=Uint8Array.from(atob(window.EN048),c=>c.charCodeAt(0));
+  await wb.xlsx.load(oct.buffer);const m=wb.worksheets[0],modele=pages>1?structuredClone(m.model):null;
+  for(let pg=1;pg<pages;pg++){const x=wb.addWorksheet('p'+(pg+1));x.model={...structuredClone(modele),id:x.id,name:'notification non-GEP p'+(pg+1),mergeCells:undefined};for(const g of modele.merges||[])try{x.mergeCells(g)}catch{}}
+  wb.worksheets.forEach((ws,pg)=>{
+    Object.assign(ws.pageSetup,{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:1,scale:undefined,printArea:'A1:Q50'});
+    ws.headerFooter={oddHeader:'&CIndice version : a&RPage '+(pg+1)+' sur '+pages};
+    // les cases du modèle partagent leur style : on le copie avant de le changer
+    const set=(a,v,o={})=>{const c=ws.getCell(a);c.style=JSON.parse(JSON.stringify(c.style||{}));c.font=AR();c.value=v===''||v==null?null:v;c.alignment={...c.alignment,vertical:'middle',wrapText:true,...o.al};c.numFmt=o.nf||'General';return c};
+    [['G4',n.nom],['G5',n.adresse],['G8',n.contact],['G9',n.mail],['G10',n.tel],['G11',n.resp],['B48',n.lieu],['H48',n.date?jour(n.date):'']].forEach(([a,v])=>set(a,v,{al:{horizontal:'left'},...(a==='H48'?{nf:'dd/mm/yyyy'}:{})}));
+    L.slice(pg*NOTP,pg*NOTP+NOTP).forEach((l,k)=>{const r=15+k,mil={al:{horizontal:'center'}};
+      set('A'+r,l.essai);set('C'+r,l.type);set('D'+r,l.nom);set('E'+r,l.matiere);set('H'+r,l.culture);set('I'+r,l.debut?jour(l.debut):'',{nf:'dd/mm/yyyy',...mil});set('J'+r,l.iu,mil);set('K'+r,l.lieu);
+      set('N'+r,l.q,{nf:'0.0#### "'+l.u+'"',...mil});set('Q'+r,l.nb,mil);
+      // hauteur selon le texte le plus long, pour que rien ne soit coupé
+      const li=(t,w)=>String(t||'').split(/\s+/).reduce(([n,x],m)=>x&&x+1+m.length>w?[n+Math.ceil(m.length/w),m.length%w]:[n+(x?0:Math.ceil(m.length/w)-1),x+(x?1:0)+m.length],[1,0])[0];
+      ws.getRow(r).height=Math.max(1,li(l.essai,19),li(l.type,12),li(l.nom,10),li(l.matiere,30),li(l.culture,19),li(l.iu,10),li(l.lieu,28))*13+3})});
+  return wb.xlsx.writeBuffer();
+}
+return{notification,
   liste,
   classeur(L){const{wb,img}=nouveau();L.forEach(x=>fiche(wb,x.p,x.reg,img));return wb.xlsx.writeBuffer()},
   cahier(a,L){const{wb,img}=nouveau();cahier(wb,a,L,img);return wb.xlsx.writeBuffer()}

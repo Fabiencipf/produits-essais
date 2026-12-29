@@ -16,9 +16,12 @@ function dose(s){
 const puis=s=>txt(s).split(/\s+puis(?:\s+puis)*\s+/i).map(x=>x.trim());
 const plus=s=>txt(s).split(/\s*\+\s*/).map(x=>x.trim()).filter(Boolean);
 
+// Témoin : sans produit, donc sans dose. L'objet 1 sans dose l'est toujours, quel que soit son nom
+const sansDose=d=>/^(?:[-–—/.]|0(?:\s*(?:l|ml|kg|gr?|%)(?:\s*\/\s*ha)?)?|n\/?a|aucune?|none|nihil)?$/i.test(txt(d));
+const temoin=o=>sansDose(o.d)&&(+o.n===1||/t[ée]moin|non[ -]trait|untreated/i.test(o.t)||/^(control|check|contr[ôo]le|utc)$/i.test(txt(o.t)));
 // Un objet {n,t,d,s} devient une liste de passages [{stade,items:[{p,d}],err}]
 function passages(o){
-  if(!txt(o.t)||/t[ée]moin/i.test(o.t)&&!txt(o.d))return [];
+  if(!txt(o.t)||temoin(o))return [];
   const T=puis(o.t),D=puis(o.d),S=puis(txt(o.s).replace(/\s*\(\s*puis\s+/gi,' puis ')).map(x=>x.includes('(')?x:x.replace(/\)$/,'').trim());
   return T.map((t,i)=>{
     const p=plus(t),d=plus(D[i]);
@@ -39,6 +42,38 @@ function quantite(d,reg){
   return {q:r3(d.v*k*reg.vol/reg.lha),u:d.u==='l'||d.u==='ml'?'ml':'g'};
 }
 const compatible=(uQ,uStock)=>uQ==='%'||uQ===uStock;
+
+// Plan placé au-dessus, en dessous ou à gauche du tableau des traitements : on cherche une grille de numéros d'objets,
+// sans les numéros de rangée ou de colonne écrits au bord (1 2 3 4 5 6)
+function planAilleurs(L,objets,hr,fin){
+  const O=new Set(objets);let der=hr;while(der+1<L.length&&txt((L[der+1]||[]).slice(0,fin+1).join('')))der++; // fin du tableau : première ligne vide
+  let R=[];
+  L.forEach((r,i)=>{if(!r)return;const cells=[];r.forEach((x,c)=>{if(i>=hr&&i<=der&&c<=fin)return;const v=num(x);if(v!=null&&O.has(v))cells.push([c,v])});
+    if(cells.length)R.push({i,cells,r})});
+  // colonnes de la grille : celles qui portent souvent un numéro
+  const nb=new Map();for(const l of R)if(l.cells.length>=3)for(const[c]of l.cells)nb.set(c,(nb.get(c)||0)+1);
+  const mx=Math.max(0,...nb.values()),K=[...nb].filter(([,n])=>n>=Math.max(2,mx/3)).map(([c])=>c).sort((a,b)=>a-b);
+  if(K.length<2)return[];
+  R=R.map(l=>({...l,cells:l.cells.filter(([c])=>K.includes(c))})).filter(l=>l.cells.length>=Math.min(3,K.length));
+  const suite=V=>V.length>1&&(V.every((v,i)=>v===i+1)||V.every((v,i)=>v===V.length-i));
+  const egal=(R,K)=>{const n=new Map(objets.map(o=>[o,0]));for(const l of R)for(const[c,v]of l.cells)if(K.includes(c))n.set(v,n.get(v)+1);const V=[...n.values()];return V[0]>0&&V.every(x=>x===V[0])};
+  // chaque objet doit revenir le même nombre de fois : on retire au bord ce qui l'empêche
+  let choix=null;
+  for(const m of [0,1,2,4,8,3,5,6,9,10,12,7,11,13,14,15]){let r=R,k=K;
+    if(m&1){if(!r.length||!suite(r.at(-1).cells.map(x=>x[1])))continue;r=r.slice(0,-1)}
+    if(m&2){if(!r.length||!suite(r[0].cells.map(x=>x[1])))continue;r=r.slice(1)}
+    const col=c=>r.flatMap(l=>l.cells.filter(x=>x[0]===c).map(x=>x[1]));
+    if(m&4){if(!suite(col(k[0])))continue;k=k.slice(1)}
+    if(m&8){if(!suite(col(k.at(-1))))continue;k=k.slice(0,-1)}
+    if(r.length&&k.length&&egal(r,k)){choix=[r,k];break}}
+  if(!choix)return[];
+  const[r,k]=choix,m0=k[0],m1=k.at(-1);
+  // lettres au bord : gardées seulement si chacune désigne des rangées qui se suivent
+  let b='';const B=r.map(l=>b=l.r.map(txt).find(x=>/^[A-H]$/.test(x))||b),nette=B.every((x,i)=>B.indexOf(x)===i||B[i-1]===x);
+  // rangées numérotées de bas en haut (100 en bas, 800 en haut) : les blocs se comptent dans le même sens
+  const axe=r.map(l=>{for(let c=m0-1;c>=0;c--){const v=num(l.r[c]);if(v!=null)return v}return null}),bas=axe.length>1&&axe.every((v,i)=>v!=null&&(!i||v<axe[i-1]));
+  return r.map((l,i)=>({b:nette?B[i]:'',...(bas?{bas:true}:{}),cells:k.map((c,j)=>[j,l.cells.find(x=>x[0]===c)?.[1]||0])}));
+}
 
 // Feuille (tableau de lignes) vers essai
 function lireEssai(L){
@@ -74,8 +109,10 @@ function lireEssai(L){
       const v=num(s);if(v!=null&&Number.isInteger(v)&&v>=1&&v<=max)cells.push([c,v])}
     if(cells.length>=3)e.plan.push({b,cells});
   }
+  if(!e.plan.length)e.plan=planAilleurs(L,e.objets.map(o=>o.n),hr,fin);
+  if(!e.plan.length)return e;
   const m0=Math.min(...e.plan.flatMap(p=>p.cells.map(c=>c[0])));
-  e.plan=e.plan.map(p=>{const a=[];p.cells.forEach(([c,v])=>{a[c-m0]=v});return{b:p.b,c:Array.from(a,x=>x??0)}});
+  e.plan=e.plan.map(p=>{const a=[];p.cells.forEach(([c,v])=>{a[c-m0]=v});return{b:p.b,...(p.bas?{bas:true}:{}),c:Array.from(a,x=>x??0)}});
   return e;
 }
 const serie=v=>{if(typeof v!=='number')return '';const d=new Date(Date.UTC(1899,11,30)+Math.round(v)*864e5);return d.toISOString().slice(0,10)};
@@ -163,8 +200,10 @@ function blocs(plan,objets,voulu){
   const G=R.G,boite=Array.from({length:R.nb},(_,b)=>{const P=[];G.forEach((l,r)=>l.forEach((x,c)=>x===b&&P.push([r,c])));const a=P.map(p=>p[0]),z=P.map(p=>p[1]);return[Math.min(...a),Math.max(...a),Math.min(...z),Math.max(...z)]});
   const vide=[];
   for(let r=0;r<H;r++)for(let c=0;c<W;c++)if(!val(r,c)&&(val(r,c-1)&&val(r,c+1)||val(r-1,c)&&val(r+1,c)))vide.push([r,c]);
+  // rectangle qui ne contient qu'un seul bloc : ses trous sont des parcelles vides, même dans un coin (une ou deux au plus)
+  boite.forEach((x,b)=>{if((x[1]-x[0]+1)*(x[3]-x[2]+1)-n>2)return;for(let pur=1,t=0;t<2;t++)for(let r=x[0];r<=x[1];r++)for(let c=x[2];c<=x[3];c++){if(!t){if(G[r][c]>=0&&G[r][c]!==b)pur=0}else if(pur&&G[r][c]<0)vide.push([r,c])}});
   for(const[r,c]of vide){const B=boite.map((x,b)=>r>=x[0]&&r<=x[1]&&c>=x[2]&&c<=x[3]?b:-1).filter(b=>b>=0);if(B.length===1)G[r][c]=B[0]}
-  return{w:R.w,choix:T.map(x=>x.w),g:G,noms:L.length===R.nb?L:Array.from({length:R.nb},(_,i)=>String(i+1))};
+  return{w:R.w,choix:T.map(x=>x.w),g:G,noms:L.length===R.nb?L:Array.from({length:R.nb},(_,i)=>String(R.w===W&&plan.some(l=>l.bas)?R.nb-i:i+1))};
 }
 return {blocs,plusAns,partager,trouverCode,txt,cle,num,r3,dose,passages,quantite,compatible,lireEssai,lireFiche,registre};
 })();

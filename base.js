@@ -94,7 +94,7 @@ const doc=p=>{const s=p.indexOf('/'),c=p.slice(0,s),i=p.slice(s+1);return{
   set:d=>agir(c,i,copie(d),async()=>{const{data,error}=await sb.from('donnees').upsert({col:c,id:i,data:d},{onConflict:'col,id'}).select('v').single();if(error)throw E(error);return data.v}),
   delete:()=>agir(c,i,null,async()=>{const{data,error}=await sb.from('donnees').delete().eq('col',c).eq('id',i).select('id');if(error)throw E(error);
     if(!data.length&&await relireUn(c,i))throw{msg:'Seul un administrateur peut supprimer un essai ou un produit.'}}),
-  acquire:async o=>{const{data,error}=await sb.rpc('prendre_verrou',{p_id:i,p_porteur:o.holder,p_ms:o.ttlMs});if(error)throw E(error);return{acquired:data===true}}}};
+  acquire:async o=>{const{data,error}=await sb.rpc('prendre_verrou',{p_id:i,p_porteur:o.holder,p_ms:o.ttlMs<=1000?0:o.ttlMs});if(error)throw E(error);return{acquired:data===true}}}};
 const db={doc,collection:c=>({get:async()=>{await relire(c);return photo(c)},
   onSnapshot:(f,ko)=>{L[c].push(f);if(charge[c])f(photo(c));else relire(c).catch(()=>{const r=setInterval(()=>relire(c).then(()=>clearInterval(r),()=>{}),8000)})}})};
 function enDirect(){
