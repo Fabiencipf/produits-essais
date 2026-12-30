@@ -144,9 +144,12 @@ function lireFiche(L){
 function registre(p,mouv){
   let s=p.vol??Infinity; // quantité pas encore encodée
   const L=[{type:'A',date:p.date,nom:p.nomRecep,ini:s,qty:0,fin:s}];
+  // une utilisation notée après coup prend sa place à sa date ; le même jour, dans l'ordre d'encodage
+  const M=mouv.filter(m=>!m.annule&&(m.lignes||[]).some(l=>l.code===p.code));
   // produit repris d'une fiche papier : ce qui était déjà consommé avant l'encodage
-  if(p.reprise){const f=r3(s-p.reprise.qty);L.push({type:'U',date:p.reprise.date,nom:p.reprise.nom,ini:s,qty:p.reprise.qty,fin:f,essai:'Reprise fiche papier'});s=f}
-  for(const m of mouv.filter(m=>!m.annule).sort((a,b)=>a.seq-b.seq))for(const l of m.lignes||[])if(l.code===p.code){
+  if(p.reprise)M.push({seq:0,type:'U',date:p.reprise.date,nom:p.reprise.nom,essai:'Reprise fiche papier',lignes:[{code:p.code,qty:p.reprise.qty}]});
+  M.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||a.seq-b.seq);
+  for(const m of M)for(const l of m.lignes||[])if(l.code===p.code){
     const f=r3(m.type==='A'?s+l.qty:s-l.qty);
     L.push({type:l.type||m.type,date:m.date,nom:m.nom,ini:s,qty:l.qty,fin:f,nbObj:l.nbObj,essai:[m.essai,l.note].filter(Boolean).join(', '),id:m.id,essaiId:m.essaiId});s=f}
   return L;

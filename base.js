@@ -2,9 +2,10 @@
 (()=>{
 'use strict';
 const $=i=>document.getElementById(i),h=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const COLS=['produits','mouvements','essais','personnes','commandes'],PAGE=1000;
+const COLS=['produits','mouvements','essais','personnes','commandes'];
 const E=(e,def)=>{const m=e?.message||'',c=e?.code||'';
   if(c==='P0001')return{msg:m};
+  if(c==='23514'&&/col_check/.test(m))return{msg:"Il faut d'abord lancer le petit script « feuilles_excel.sql » dans Supabase."};
   if(c==='42501'||e?.status===401||e?.status===403)return{msg:"Refusé : ton compte n'a pas ce droit, ou ta connexion a expiré. Déconnecte-toi puis reconnecte-toi."};
   if(/fetch|network|load failed/i.test(m))return{msg:'Pas de connexion internet. Vérifie le réseau et réessaie.'};
   return{msg:def||"Enregistrement impossible. Vérifie la connexion et réessaie."}};
@@ -19,6 +20,38 @@ const cx=document.createElement('div');cx.id='cx';document.body.append(cx);
 const boite=c=>{cx.hidden=false;cx.innerHTML=c;cx.firstElementChild.insertAdjacentHTML('beforeend','<p class="mut" style="text-align:center;font-size:14px">Interface réalisée par F. Renard</p>');const i=cx.querySelector('img');if(i)i.src=window.IMG?.logo||''};
 const LOGO='<span class="lo2"><img alt="CIPF"></span><h1>Produits et essais</h1>';
 
+/* ---------- consultation sans connexion ---------- */
+// Après chaque connexion, une copie des données est gardée sur l'appareil, chiffrée avec le mot de passe.
+// Sans réseau, le même e-mail et le même mot de passe l'ouvrent, en lecture seule.
+const b64=u=>{let t='';for(let i=0;i<u.length;i+=8190)t+=btoa(String.fromCharCode(...u.subarray(i,i+8190)));return t},deb64=t=>Uint8Array.from(atob(t),x=>x.charCodeAt(0));
+const coffre=fn=>new Promise((ok,ko)=>{const o=indexedDB.open('cipf',1);o.onupgradeneeded=()=>o.result.createObjectStore('copie');o.onerror=()=>ko(o.error);
+  o.onsuccess=()=>{const B=o.result,t=B.transaction('copie','readwrite'),r=fn(t.objectStore('copie'));t.oncomplete=()=>{B.close();ok(r.result)};t.onerror=t.onabort=()=>{B.close();ko(t.error)}}});
+const mailK=m=>m.trim().toLowerCase();
+async function faireCle(mdp,sel){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(mdp),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:sel,iterations:310000},k,256))}
+const aes=(k,u)=>crypto.subtle.importKey('raw',k,'AES-GCM',false,[u]);
+// la clé ne vit que le temps de la fenêtre, comme la connexion
+const leCle=()=>{try{const x=JSON.parse(sessionStorage.getItem('cipf:cle'));return x&&{m:x.m,sel:deb64(x.sel),k:deb64(x.k)}}catch{return null}};
+async function poserCle(mail,mdp){try{const sel=crypto.getRandomValues(new Uint8Array(16)),k=await faireCle(mdp,sel);sessionStorage.setItem('cipf:cle',JSON.stringify({m:mailK(mail),sel:b64(sel),k:b64(k)}))}catch{}}
+let lecture=false,copieT,copieAt=0;
+async function copier(){clearTimeout(copieT);copieT=0;const x=leCle();if(lecture||!x||!moi||mailK(moi.email)!==x.m||!COLS.every(c=>charge[c]))return;
+  try{const iv=crypto.getRandomValues(new Uint8Array(12)),T0=new TextEncoder().encode(JSON.stringify({moi:{id:moi.id,email:moi.email,nom:moi.nom,admin:moi.admin},date:new Date().toISOString(),donnees:Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])]))}));
+    const d=await crypto.subtle.encrypt({name:'AES-GCM',iv},await aes(x.k,'encrypt'),T0);await coffre(s=>s.put({sel:x.sel,iv,d},x.m));copieAt=Date.now()}catch(e){console.warn('copie',e?.name)}}
+const aCopier=()=>{if(!lecture&&!copieT)copieT=setTimeout(copier,Date.now()-copieAt>30000?2000:12000)};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&copieT)copier()});
+const effacerCopie=m=>coffre(s=>s.delete(mailK(m))).catch(()=>{});
+// null : aucune copie pour cet e-mail ; false : mot de passe incorrect
+async function ouvrirCopie(mail,mdp,cleFaite){let r;try{r=await coffre(s=>s.get(mailK(mail)))}catch{}if(!r)return null;
+  try{const k=cleFaite||await faireCle(mdp,r.sel),d=await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv},await aes(k,'decrypt'),r.d);
+    if(!cleFaite)sessionStorage.setItem('cipf:cle',JSON.stringify({m:mailK(mail),sel:b64(r.sel),k:b64(k)}));return JSON.parse(new TextDecoder().decode(d))}catch{return false}}
+function entrerLecture(S){lecture=true;moi=S.moi;for(const c of COLS){T[c]=new Map(Object.entries(S.donnees[c]||{}));charge[c]=true}
+  const d=new Date(S.date),q=d.toLocaleDateString('fr-BE',{day:'2-digit',month:'2-digit',year:'numeric'})+' à '+d.toLocaleTimeString('fr-BE',{hour:'2-digit',minute:'2-digit'});
+  window.CIPF={admin:moi.admin,nom:moi.nom,email:moi.email,lecture:true,menu:()=>voir(`<h2>Mon compte</h2><p><b>${h(moi.nom)}</b><br><span class="mut">${h(moi.email)}</span></p><p>Hors connexion, tu peux seulement consulter. Le reste revient avec internet.</p><div class="pied row"><button type="button" data-x="fermer">Fermer</button></div>`)};
+  if(localStorage.getItem('cipf:compte')!==moi.id){localStorage.setItem('cipf:compte',moi.id);localStorage.setItem('cipf:qui',JSON.stringify(moi.nom))}
+  document.body.classList.add('lecture');document.querySelector('header').insertAdjacentHTML('afterend',`<div id="hl" role="status"><span><b>Hors connexion, lecture seule.</b> Données du ${q}.</span><button type="button">Se reconnecter</button></div>`);
+  const b=document.querySelector('#hl button');b.onclick=()=>location.reload();const maj=()=>b.classList.toggle('p',navigator.onLine!==false);maj();addEventListener('online',maj);addEventListener('offline',maj);
+  boutonSortie();cx.hidden=true;cx.innerHTML='';entre()}
+
 /* ---------- connexion ---------- */
 let entre;const connecte=new Promise(r=>entre=r);
 function pageConnexion(msg=''){
@@ -26,17 +59,23 @@ function pageConnexion(msg=''){
   cx.querySelector('form').addEventListener('submit',async ev=>{ev.preventDefault();const b=cx.querySelector('[type=submit]'),err=t=>{$('cx-e').textContent=t;b.disabled=false;b.textContent='Se connecter'};
     const email=$('cx-m').value.trim(),password=$('cx-p').value;if(!email||!password)return err("Indique ton adresse e-mail et ton mot de passe.");
     b.disabled=true;b.textContent='Connexion…';
-    const{error}=await sb.auth.signInWithPassword({email,password}).catch(error=>({error}));
+    const reseau=e=>!e?.code&&/fetch|network|load failed|délai/i.test(e?.message||'')||e?.name==='AuthRetryableFetchError';
+    const{error}=navigator.onLine===false?{error:{message:'network'}}:await Promise.race([sb.auth.signInWithPassword({email,password}),new Promise(z=>setTimeout(()=>z({error:{message:'délai'}}),15000))]).catch(error=>({error}));
+    if(reseau(error)){const S=await ouvrirCopie(email,password);if(S)return entrerLecture(S);
+      return err(S===null?"Pas de connexion internet, et pas encore de copie des données pour ce compte sur cet appareil. Connecte-toi une première fois avec internet.":'Pas de connexion internet. Pour consulter la copie de cet appareil, vérifie ton mot de passe.')}
     if(error)return err(/invalid/i.test(error.message)||error.code==='invalid_credentials'?'Adresse e-mail ou mot de passe incorrect.':error.status===429?'Trop d\'essais. Attends quelques minutes.':/fetch|network|load failed/i.test(error.message)?'Pas de connexion internet.':'Connexion impossible pour le moment. Réessaie.');
-    verifier()});
+    await poserCle(email,password);verifier()});
 }
 async function verifier(){
-  const{data:{session}}=await sb.auth.getSession();if(!session)return pageConnexion();
+  const{data:{session}}=await sb.auth.getSession();
+  if(!session){const x=leCle();if(x&&navigator.onLine===false){const S=await ouvrirCopie(x.m,null,x.k);if(S)return entrerLecture(S)}return pageConnexion()}
   const{data,error}=await sb.from('membres').select('id,email,nom,admin,actif').eq('id',session.user.id).maybeSingle();
   if(error){
+    // page rechargée sans réseau : on reprend la copie déjà ouverte
+    {const x=leCle();if(x&&error.code!=='PGRST301'&&!error.status&&!/^[0-9A-Z]{5}$/.test(error.code||'')&&mailK(session.user.email)===x.m){const S=await ouvrirCopie(x.m,null,x.k);if(S)return entrerLecture(S)}}
     if(error.code==='PGRST301'||error.status===401){await sb.auth.signOut({scope:'local'});return pageConnexion('Ta connexion a expiré.')}
     boite(`<div class="bo">${LOGO}<p class="al">${error.code==='42P01'||error.code==='PGRST205'?"La base n'est pas encore installée : lance le script SQL dans Supabase.":'Les données ne répondent pas. Vérifie ta connexion internet.'}</p><button class="p" id="cx-r">Réessayer</button></div>`);$('cx-r').onclick=()=>{boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);verifier()};return}
-  if(!data?.actif){boite(`<div class="bo">${LOGO}<p>Ton compte <b>${h(session.user.email)}</b> n'est pas encore activé. Demande à un administrateur de l'activer dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
+  if(!data?.actif){effacerCopie(session.user.email);boite(`<div class="bo">${LOGO}<p>Ton compte <b>${h(session.user.email)}</b> n'est pas encore activé. Demande à un administrateur de l'activer dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
   if(!data.nom)return demanderNom(data);
   moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu:menu};
   if(localStorage.getItem('cipf:compte')!==data.id){localStorage.setItem('cipf:compte',data.id);localStorage.setItem('cipf:qui',JSON.stringify(data.nom))}
@@ -56,6 +95,7 @@ function demanderNom(m){
 async function sortir(){
   let n=0;try{n=JSON.parse(localStorage.getItem('cipf:file')||'[]').length}catch{}
   if(moi&&n&&!confirm(`${n} prélèvement(s) pas encore enregistré(s). Ils partiront à la prochaine connexion sur cet appareil. Te déconnecter quand même ?`))return;
+  if(copieT)await copier();sessionStorage.removeItem('cipf:cle');
   try{await sb.auth.signOut({scope:'local'})}catch{}
   localStorage.removeItem('cipf:qui');localStorage.removeItem('cipf:compte');location.reload();
 }
@@ -66,9 +106,9 @@ for(const c of COLS){T[c]=new Map();V[c]=new Map();L[c]=[]}
 const copie=o=>structuredClone(o),cle=(c,i)=>c+'/'+i;
 let direct=false,horsLigne=false;const charge={};
 const photo=c=>({docs:[...T[c]].map(([id,d])=>({id,exists:true,data:()=>copie(d)})),metadata:{fromCache:horsLigne}});
-const dire=c=>{if(charge[c])for(const f of L[c])f(photo(c))};
+const dire=c=>{if(charge[c])aCopier();if(charge[c])for(const f of L[c])f(photo(c))};
 const poser=(c,i,d,v)=>{if(d===null){T[c].delete(i);V[c].delete(i)}else{T[c].set(i,d);if(v)V[c].set(i,v)}J[c]?.set(i,d)};
-async function lireTout(c){
+async function lireTout(c,PAGE=1000){
   const M=[];for(let de='';;){let r=sb.from('donnees').select('id,data,v').eq('col',c).order('id').limit(PAGE);if(de)r=r.gt('id',de);const{data,error}=await r;if(error)throw E(error,'Les données ne répondent pas. Vérifie la connexion.');M.push(...data);if(data.length<PAGE)return M;de=data.at(-1).id}}
 const enCours={};
 const relire=c=>enCours[c]??=(async()=>{
@@ -76,7 +116,7 @@ const relire=c=>enCours[c]??=(async()=>{
   try{const M=await lireTout(c),N=new Map(M.map(x=>[x.id,x]));
     // ce qui a changé ici pendant la lecture l'emporte
     for(const i of[...T[c].keys()])if(!N.has(i)&&!j.has(i)&&!ATT.get(cle(c,i))){T[c].delete(i);V[c].delete(i)}
-    for(const[i,x]of N)if(!j.has(i)&&!ATT.get(cle(c,i))){T[c].set(i,x.data);V[c].set(i,x.v)}
+    for(const[i,x]of N)if(x.data&&!j.has(i)&&!ATT.get(cle(c,i))){T[c].set(i,x.data);V[c].set(i,x.v)}
     charge[c]=true;horsLigne=false;dire(c)}
   finally{if(J[c]===j)delete J[c];delete enCours[c]}})();
 const toutRelire=()=>Promise.all(COLS.map(c=>relire(c))).catch(()=>{horsLigne=true;for(const c of COLS)dire(c)});
@@ -89,18 +129,24 @@ async function ecouter(ev){
     try{const d=await relireUn(c,i);if(ATT.get(k))return;poser(c,i,d?d.data:null,d?.v);dire(c)}catch{}return}
   if(n.v<=(V[c].get(i)||0))return;
   poser(c,i,n.data,n.v);dire(c)}
-async function agir(c,i,d,faire){ // affiché tout de suite, remis d'aplomb si la base refuse
+async function agir(c,i,d,faire){if(lecture)throw NON; // affiché tout de suite, remis d'aplomb si la base refuse
   const k=cle(c,i);ATT.set(k,(ATT.get(k)||0)+1);poser(c,i,d);dire(c);let ko=true;
   try{const v=await faire();if(v)V[c].set(i,Math.max(v,V[c].get(i)||0));ko=false}
   finally{const n=ATT.get(k)-1;n?ATT.set(k,n):ATT.delete(k);
     if(!n&&(ko||TARD.has(k))){TARD.delete(k);try{const x=await relireUn(c,i);if(!ATT.get(k)){poser(c,i,x?x.data:null,x?.v);dire(c)}}catch{}}}}
-const doc=p=>{const s=p.indexOf('/'),c=p.slice(0,s),i=p.slice(s+1);return{
+// Feuilles Excel d'origine : lues à la demande, jamais chargées à l'ouverture
+const docF=i=>({get:async()=>{const x=await relireUn('fichiers',i);return{exists:!!x,data:()=>x?.data}},
+  set:async d=>{const{error}=await sb.from('donnees').upsert({col:'fichiers',id:i,data:d},{onConflict:'col,id'});if(error)throw E(error)},
+  delete:async()=>{const{error}=await sb.from('donnees').delete().eq('col','fichiers').eq('id',i);if(error)throw E(error)}});
+const fichiers=async()=>Object.fromEntries((await lireTout('fichiers',20)).map(x=>[x.id,x.data]));
+const NON={msg:'Hors connexion : consultation seulement.'};
+const doc=p=>{const s=p.indexOf('/'),c=p.slice(0,s),i=p.slice(s+1);if(c==='fichiers')return docF(i);return{
   get:async()=>{const x=await relireUn(c,i);return{exists:!!x,data:()=>x?.data}},
   set:d=>agir(c,i,copie(d),async()=>{const{data,error}=await sb.from('donnees').upsert({col:c,id:i,data:d},{onConflict:'col,id'}).select('v').single();if(error)throw E(error);return data.v}),
   delete:()=>agir(c,i,null,async()=>{const{data,error}=await sb.from('donnees').delete().eq('col',c).eq('id',i).select('id');if(error)throw E(error);
     if(!data.length&&await relireUn(c,i))throw{msg:'Seul un administrateur peut supprimer un essai ou un produit.'}}),
-  acquire:async o=>{const{data,error}=await sb.rpc('prendre_verrou',{p_id:i,p_porteur:o.holder,p_ms:o.ttlMs<=1000?0:o.ttlMs});if(error)throw E(error);return{acquired:data===true}}}};
-const db={doc,collection:c=>({get:async()=>{await relire(c);return photo(c)},
+  acquire:async o=>{if(lecture)throw NON;const{data,error}=await sb.rpc('prendre_verrou',{p_id:i,p_porteur:o.holder,p_ms:o.ttlMs<=1000?0:o.ttlMs});if(error)throw E(error);return{acquired:data===true}}}};
+const db={doc,collection:c=>({get:async()=>{if(!lecture)await relire(c);return photo(c)},
   onSnapshot:(f,ko)=>{L[c].push(f);if(charge[c])f(photo(c));else relire(c).catch(()=>{const r=setInterval(()=>relire(c).then(()=>clearInterval(r),()=>{}),8000)})}})};
 function enDirect(){
   sb.channel('cipf').on('postgres_changes',{event:'*',schema:'public',table:'donnees'},ecouter).subscribe(s=>{const a=direct;direct=s==='SUBSCRIBED';if(direct&&!a)toutRelire()});
@@ -127,7 +173,7 @@ const menu=()=>voir(`<h2>Mon compte</h2><p><b>${h(moi.nom)}</b><br><span class="
 const X={fermer:()=>fen.close(),menu,sortir,
   mdp:()=>voir(`<h2>Changer mon mot de passe</h2><label>Nouveau mot de passe<input id="m-1" type="password" autocomplete="new-password"></label><label>Encore une fois<input id="m-2" type="password" autocomplete="new-password"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Enregistrer</button></div>`,async()=>{
     const a=$('m-1').value;if(a.length<8)throw{msg:'Au moins 8 caractères.'};if(a!==$('m-2').value)throw{msg:'Les deux mots de passe sont différents.'};
-    const{error}=await sb.auth.updateUser({password:a});if(error)throw{msg:error.code==='same_password'?"C'est déjà ton mot de passe actuel.":error.code==='weak_password'?'Mot de passe trop simple.':error.code==='reauthentication_needed'?'Déconnecte-toi, reconnecte-toi, puis réessaie.':'Le mot de passe n\'a pas pu être changé.'};menu();bien('Mot de passe changé.')}),
+    const{error}=await sb.auth.updateUser({password:a});if(error)throw{msg:error.code==='same_password'?"C'est déjà ton mot de passe actuel.":error.code==='weak_password'?'Mot de passe trop simple.':error.code==='reauthentication_needed'?'Déconnecte-toi, reconnecte-toi, puis réessaie.':'Le mot de passe n\'a pas pu être changé.'};await poserCle(moi.email,a);copier();menu();bien('Mot de passe changé.')}),
   comptes:async()=>{const{data,error}=await sb.from('membres').select('*').order('cree');if(error)return dit(E(error).msg);
     voir(`<h2>Comptes de l'équipe</h2><p class="mut">Un nouveau compte se crée dans Supabase (Authentication, Users, Add user). Il apparaît ensuite ici : indique son nom et coche « Actif ».</p><div>${data.map(m=>`<div class="cpt" data-id="${h(m.id)}"><b>${h(m.email)}${m.actif?'':' <span class="al">pas encore actif</span>'}</b><label>Nom dans les fiches<input data-k="nom" value="${h(m.nom)}" autocomplete="off"></label><div class="row"><label class="c"><input type="checkbox" data-k="actif" ${m.actif?'checked':''}>Actif</label><label class="c"><input type="checkbox" data-k="admin" ${m.admin?'checked':''}>Administrateur</label></div></div>`).join('')}</div><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Enregistrer</button></div>`,async()=>{
       const N=[...F.querySelectorAll('.cpt')].map(r=>({id:r.dataset.id,nom:r.querySelector('[data-k=nom]').value.trim(),actif:r.querySelector('[data-k=actif]').checked,admin:r.querySelector('[data-k=admin]').checked})),
@@ -138,13 +184,15 @@ const X={fermer:()=>fen.close(),menu,sortir,
       for(const n of C)if(n.actif&&![...T.personnes.values()].some(p=>p.nom.toLowerCase()===n.nom.toLowerCase()))await db.doc('personnes/c'+n.id).set({nom:n.nom});
       if(C.some(n=>n.id===moi.id)){location.reload();return}
       await X.comptes();bien(C.length?'Comptes enregistrés.':'Rien à changer.')})},
-  sauver:async()=>{try{await Promise.all(COLS.map(relire));const S={application:'CIPF produits et essais',date:new Date().toISOString(),donnees:Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])]))};
+  sauver:async()=>{try{await Promise.all(COLS.map(relire));const S={application:'CIPF produits et essais',date:new Date().toISOString(),donnees:{...Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])])),fichiers:await fichiers()}};
     enregistrer(`CIPF_sauvegarde_${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(S),'application/json');bien(`Sauvegarde téléchargée : ${T.produits.size} produits, ${T.essais.size} essais, ${T.mouvements.size} mouvements.`)}catch(e){dit(e?.msg||'Sauvegarde impossible.')}},
   restaurer:()=>voir(`<h2>Remettre une sauvegarde</h2><p>Les fiches de la sauvegarde remplacent celles qui portent le même code. Ce qui a été ajouté depuis reste en place.</p><label>Fichier de sauvegarde<input id="r-f" type="file" accept=".json,application/json"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Remettre</button></div>`,async()=>{
     const f=$('r-f').files[0];if(!f)throw{msg:'Choisis le fichier de sauvegarde.'};let S;try{S=JSON.parse(await f.text())}catch{}if(S?.application!=='CIPF produits et essais')throw{msg:"Ce fichier n'est pas une sauvegarde de cette application."};
     const R=COLS.flatMap(col=>Object.entries(S.donnees?.[col]||{}).map(([id,data])=>({col,id,data})));if(!confirm(`Remettre ${R.length} fiches de la sauvegarde du ${new Date(S.date).toLocaleDateString('fr-BE')} ?`))return;
     for(let i=0;i<R.length;i+=200){const{error}=await sb.from('donnees').upsert(R.slice(i,i+200),{onConflict:'col,id'});if(error)throw E(error)}
-    await toutRelire();menu();bien(`${R.length} fiches remises.`)})};
+    // les fichiers Excel à part : un par un, sans bloquer le reste
+    let fx='';try{for(const[id,data]of Object.entries(S.donnees?.fichiers||{}))await docF(id).set(data)}catch(e){fx=" Les feuilles Excel n'ont pas pu être remises. "+(e?.msg||'')}
+    await toutRelire();menu();bien(`${R.length} fiches remises.${fx}`)})};
 
 /* ---------- démarrage ---------- */
 window.claude={use:async n=>{await connecte;return n==='db'?db:n==='downloads'?dl:null}};
@@ -157,5 +205,6 @@ sb=supabase.createClient(SUPABASE_URL.trim().replace(/\/+$/,'').replace(/\/rest\
 try{for(const k of Object.keys(localStorage))if(/^sb-.*auth-token/.test(k))localStorage.removeItem(k)}catch{}
 boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);
 sb.auth.onAuthStateChange(e=>{if(e==='SIGNED_OUT'&&moi)location.reload()});
-connecte.then(async()=>{enDirect();try{await relire('personnes');if(![...T.personnes.values()].some(p=>p.nom.toLowerCase()===moi.nom.toLowerCase()))await db.doc('personnes/c'+moi.id).set({nom:moi.nom})}catch{}});verifier().catch(()=>pageConnexion('Connexion impossible pour le moment. Réessaie.'));
+connecte.then(async()=>{if(lecture)return;enDirect();try{await relire('personnes');if(![...T.personnes.values()].some(p=>p.nom.toLowerCase()===moi.nom.toLowerCase()))await db.doc('personnes/c'+moi.id).set({nom:moi.nom})}catch{}});verifier().catch(()=>pageConnexion('Connexion impossible pour le moment. Réessaie.'));
+if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 })();

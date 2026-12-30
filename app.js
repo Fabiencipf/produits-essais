@@ -151,8 +151,12 @@ async function frais(col){const s=await attendre(db.collection(col).get());retur
 
 /* ---------- prélèvements : un V = prélevé = déduit du stock ---------- */
 const slug=t=>cle(t).normalize('NFD').replace(/[^a-z0-9]+/g,'-').slice(0,40)+'-'+[...txt(t)].reduce((a,x)=>(a*31+x.codePointAt(0))>>>0,7).toString(36);
+// date notée pour les V de la préparation ouverte : aujourd'hui, sauf si on en a choisi une autre pour ce stade
+const datePrep=()=>S.dat?.k===S.essai+'/'+S.pas?S.dat.d:auj();
+const pbDate=(d,p)=>d>auj()?"Cette date n'est pas encore passée.":p?.date&&d<p.date?`${p.nom} (${p.code}) a été reçu le ${jr(p.date)} : la date d'utilisation ne peut pas être avant.`:'';
+const lecture=()=>!!window.CIPF?.lecture;
 let envoi=false,minuteur;
-function noter(x){file.push(x);lsSet('file',file);clearTimeout(minuteur);minuteur=setTimeout(vider,350)}
+function noter(x){if(lecture())return;file.push(x);lsSet('file',file);clearTimeout(minuteur);minuteur=setTimeout(vider,350)}
 // lignes de la fiche recalculées d'après les bouteilles du mouvement
 function recalc(m){
   const G=new Map();for(const x of m.prises){const g=G.get(x.code)||{q:0,o:new Set(),u:x.u};g.q=r3(g.q+x.q);g.o.add(x.o);G.set(x.code,g)}
@@ -161,6 +165,7 @@ function recalc(m){
   const{hors,...x}=m;return{...x,lignes:L,...(H.length?{hors:H}:{})};
 }
 async function vider(){
+  if(lecture())return;
   if(envoi||!file.length||!db||!Object.keys(D).every(k=>pret[k]))return;
   envoi=true;const lot=file.slice(),refus=[],infos=[];let ok=false;
   try{
@@ -173,7 +178,7 @@ async function vider(){
         const e=D.essais.get(x.e);if(!e)continue;
         const parts=x.parts||[{code:x.code,q:x.q}];
         if(T.length){ // déjà enregistré : rien à faire si c'est identique, sinon (V retiré puis remis) on remplace
-          const o=T.flatMap(m=>m.prises.filter(p=>p.o===x.o&&p.b===x.b)).map(p=>p.code+p.q).sort().join();if(o===parts.map(p=>p.code+p.q).sort().join())continue;
+          const o=T.flatMap(m=>m.prises.filter(p=>p.o===x.o&&p.b===x.b)).map(p=>p.code+p.q).sort().join();if(o===parts.map(p=>p.code+p.q).sort().join()&&T.every(m=>m.date===x.date))continue;
           for(const m of T){M.set(m.id,recalc({...m,prises:m.prises.filter(p=>!(p.o===x.o&&p.b===x.b))}));sale.add(m.id)}}
         const non=parts.map(t=>{const p=D.produits.get(t.code);if(!p)return t.code==='-'?'':`${x.nomP} : ce produit n'est plus dans le stock.`;
           const r=registre(p,[...M.values()]).at(-1).fin;return t.q>r?`${x.nomP}, objet ${x.o} : il ne reste que ${q(r,p.unite)} dans ${t.code}.`:''}).find(Boolean);
@@ -187,8 +192,8 @@ async function vider(){
         const f=new Set(P.map(p=>p.o+'/'+p.b)),fini=P.length&&e.objets.every(o=>(lignesObjet(e,x.pas,o)?.items||[]).every(i=>i.c!==x.c||f.has(o.n+'/'+i.b)));
         const p=D.produits.get(P.at(-1)?.code),old=M.get(id);M.delete(id);let g=0;
         if(fini&&pd?.on&&pd.ok&&p)g=Math.min(Math.max(0,r3(pd.m-P.reduce((s,p)=>s+p.q,0))),registre(p,[...M.values()]).at(-1).fin);
-        if(g>0){if(old?.lignes?.[0]?.qty===g&&old.lignes[0].code===p.code){M.set(id,old);continue}
-          M.set(id,{id,seq:old?.seq||Date.now()+1,type:'E',date:auj(),nom:x.nom||nom(),essaiId:x.e,essai:e.numero,passage:x.pas,stade:nomStade(e,x.pas),produit:x.c,lignes:[{code:p.code,qty:g,nbObj:0,type:'E',note:'excédent prédilution'}]});sale.add(id);infos.push(`${p.nom} terminé : excédent de ${q(g,p.unite)} noté en élimination.`)}
+        if(g>0){if(old?.lignes?.[0]?.qty===g&&old.lignes[0].code===p.code&&(!x.date||old.date===x.date)){M.set(id,old);continue}
+          M.set(id,{id,seq:old?.seq||Date.now()+1,type:'E',date:x.date||old?.date||auj(),nom:x.nom||nom(),essaiId:x.e,essai:e.numero,passage:x.pas,stade:nomStade(e,x.pas),produit:x.c,lignes:[{code:p.code,qty:g,nbObj:0,type:'E',note:'excédent prédilution'}]});sale.add(id);infos.push(`${p.nom} terminé : excédent de ${q(g,p.unite)} noté en élimination.`)}
         else if(old)sale.add(id)}
       for(const id of sale){const m=M.get(id);
         if(!m||m.prises&&!m.prises.length){await attendre(db.doc('mouvements/'+id).delete());D.mouvements.delete(id)}
@@ -215,11 +220,11 @@ let dernGens='',foc='';
 let tt;const toast=s=>{$('toast').textContent=s;clearTimeout(tt);tt=setTimeout(()=>$('toast').textContent='',5000)};
 // Bouton Retour de la tablette ou du navigateur : il remonte d'un écran dans l'application (version de l'équipe)
 let vueH='',depuisRetour=false;
-function suivre(){if(!window.CIPF)return;const v=JSON.stringify([S.onglet,S.onglet==='essais'?S.cl??null:null,S.onglet==='essais'?S.essai:null,S.onglet==='essais'?S.arc??null:null]);if(v===vueH)return;
+function suivre(){if(!window.CIPF)return;const v=JSON.stringify([S.onglet,S.onglet==='essais'?S.cl??null:null,S.onglet==='essais'?S.essai:null,S.onglet==='essais'?S.arc??null:null,S.onglet==='essais'&&S.essai&&S.xl?1:0]);if(v===vueH)return;
   try{vueH&&!depuisRetour?history.pushState({v},''):history.replaceState({v},'')}catch{}vueH=v;depuisRetour=false}
 addEventListener('popstate',e=>{if(!window.CIPF||!e.state?.v)return;
   if(dlg){try{history.pushState({v:vueH},'')}catch{}if(!occ)fermer();return}
-  const[o,cl,es,ar]=JSON.parse(e.state.v);if(e.state.v===vueH)return;document.activeElement?.blur?.();S.onglet=o;if(o==='essais'){S.cl=cl;S.arc=ar;S.essai=es&&D.essais.has(es)?es:null;S.pas=null;S.prod=S.obj=null;S.lt=S.bOuv=S.pOuv=undefined}depuisRetour=true;vueH='x';render();scrollTo(0,0)});
+  const[o,cl,es,ar,fx]=JSON.parse(e.state.v);if(e.state.v===vueH)return;document.activeElement?.blur?.();S.onglet=o;if(o==='essais'){S.cl=cl;S.arc=ar;S.essai=es&&D.essais.has(es)?es:null;S.xl=!!fx;S.pas=null;S.prod=S.obj=null;S.lt=S.bOuv=S.pOuv=undefined}depuisRetour=true;vueH='x';render();scrollTo(0,0)});
 // On tape dans une case : le reste du tableau montre quand même ce que les collègues viennent de cocher ou de noter
 function rafraichir(a){
   const o=$('tab');if(!o||S.onglet!=='essais'||!essai())return;
@@ -299,7 +304,7 @@ function vEssais(){
   if(S.cl===''&&!G.get('').length)S.cl=null;
   const T=[...CLASSES,...(G.get('').length?[['','À classer']]:[])],nb=n=>`${n||'Aucun'} essai${n>1?'s':''}`,M=S.cl!=null&&G.get(S.cl);
   const tete=(t,dos)=>`<div class="row sp"><div>${dos}<h1>${t}</h1></div><div class="row">${L.length&&admin()?'<button class="r" data-a="choixSuppr">Supprimer un essai</button>':''}${S.arc?'':'<button data-a="essaiNeuf">Encoder à la main</button><button class="p" data-a="import" data-v="essai">Importer un protocole Excel</button>'}</div></div>`;
-  const arcs=S.arc?'':`<section class="arcs"><h2>Archives</h2>${Ar.size?`<div class="row">${[...Ar].sort().reverse().map(([a,n])=>`<button data-a="arc" data-v="${a}">Essais ${a} <span>(${n})</span></button>`).join('')}</div>`:''}<p class="mut">Le 1er janvier, les essais de l'année écoulée se rangent ici tout seuls. Le stock, les préparations et les notifications gardent toutes leurs données.</p></section>`;
+  const arcs=S.arc?'':`<section class="arcs"><h2>Archives</h2>${Ar.size?`<div class="row">${[...Ar].sort().reverse().map(([a,n])=>`<button data-a="arc" data-v="${a}">Essais ${a} <span>(${n})</span></button>`).join('')}</div>`:''}<p class="mut">Le 1er janvier, les essais de l'année écoulée se rangent ici tout seuls. Le stock, les préparations et les notifications gardent toutes leurs données.</p>${(F=>F.length?`<div class="row" style="margin-top:12px"><span>Feuilles Excel gardées : <b style="opacity:1">${F.length} fichier${F.length>1?'s':''}, ${poids(F.reduce((t,f)=>t+poidsXl(f.xl),0))}</b></span>${admin()?'<button data-a="xlOter">Enlever des fichiers Excel</button>':''}</div>`:'')(fichiersXl())}</section>`;
   if(!M)return tete(S.arc?`Essais archivés ${S.arc}`:'Essais',S.arc?'<button class="ret" data-a="arc" data-v="">Essais en cours</button>':'')+`<div class="g2">${T.map(([k,t])=>`<button class="carte type${k?'':' reste'}" data-a="classe" data-v="${k}"><strong>${t}</strong><span>${nb(G.get(k).length)}</span></button>`).join('')}</div>`+arcs;
   const carte=e=>{const b=`<button class="carte" data-a="ouvrir" data-v="${h(e.id)}"><strong>${h(e.numero)}</strong>${h(e.protocole)}<br><span class="mut">${h(e.lieu)}</span><br>${lesStades(e).map(i=>{const t=e.objets.filter(o=>etapes(e,o)[i]).length,f=passage(e,i).prets.length;return `<b>${h(nomStade(e,i))}</b> : ${clos(e,i)?`<b class="okv">✓ clôturée le ${jr(clos(e,i).date)}</b>`:`${f} / ${t} objets préparés`}${part(e,i)?` <b class="mi">${nf.format(part(e,i).v)} % ${part(e,i).de}</b>`:''}`}).join('<br>')}</button>`;
     return `<div class="acl">${b}${S.cl?'':`<label>Sous-classe<select data-classe="${h(e.id)}">${optClasse('')}</select></label>`}<button class="arb" data-a="${S.arc?'desarchiver':'archiver'}" data-v="${h(e.id)}" aria-label="${S.arc?'Remettre en cours':'Archiver'} ${h(e.numero)}">${S.arc?'Remettre en cours':'Archiver'}</button></div>`};
@@ -376,10 +381,12 @@ function vEssai(){
   const pdM=cols.filter(c=>c.pd?.on&&!c.pd.ok).length;
   const fe=firmeEssai(e),fk=cle(fe),deE=x=>fk&&cle(x.firme)===fk;
   const bO=S.bOuv??!regle,pO=S.pOuv??(manque>0||pdM>0);
-  return `<div class="row naviE"><button class="ret" data-a="retour">${classeDe(e)?CLASSES.find(([k])=>k===classeDe(e))[1]:'À classer'}</button><button data-a="types">Tous les types</button><label class="allerE"><span>Autre essai</span><select id="aller">${[...CLASSES,['','À classer']].map(([k,t])=>{const L=essaisVus().filter(x=>classeDe(x)===k);return L.length?`<optgroup label="${t}">${L.map(x=>`<option value="${h(x.id)}"${x.id===e.id?' selected':''}>${h(x.numero)}${x.lieu?', '+h(x.lieu):''}</option>`).join('')}</optgroup>`:''}).join('')}</select></label></div><div class="row sp"><div><h1>${h(e.numero)}</h1><p>${h(e.protocole)}${e.lieu?', '+h(e.lieu):''}</p></div><div class="row" style="align-items:end"><label>Sous-classe<select data-classe="${h(e.id)}">${optClasse(classeDe(e))}</select></label><button data-a="essaiEdit">Modifier le protocole</button>${S.arc?'':'<button data-a="archiver">Archiver</button>'}</div></div>
+  const TETE=`<div class="row naviE"><button class="ret" data-a="retour">${classeDe(e)?CLASSES.find(([k])=>k===classeDe(e))[1]:'À classer'}</button><button data-a="types">Tous les types</button><label class="allerE"><span>Autre essai</span><select id="aller">${[...CLASSES,['','À classer']].map(([k,t])=>{const L=essaisVus().filter(x=>classeDe(x)===k);return L.length?`<optgroup label="${t}">${L.map(x=>`<option value="${h(x.id)}"${x.id===e.id?' selected':''}>${h(x.numero)}${x.lieu?', '+h(x.lieu):''}</option>`).join('')}</optgroup>`:''}).join('')}</select></label></div><div class="row sp"><div><h1>${h(e.numero)}</h1><p>${h(e.protocole)}${e.lieu?', '+h(e.lieu):''}</p></div><div class="row" style="align-items:end"><label>Sous-classe<select data-classe="${h(e.id)}">${optClasse(classeDe(e))}</select></label><button data-a="essaiEdit">Modifier le protocole</button>${S.arc?'':'<button data-a="archiver">Archiver</button>'}</div></div>
   ${S.arc?`<div class="avis row sp"><span><b>Essai archivé (${S.arc}).</b> Toutes ses données sont conservées.</span><button data-a="desarchiver">Remettre dans les essais en cours</button></div>`:''}
-  <div class="seg">${st.map(i=>`<button data-a="pas" data-v="${i}" aria-pressed="${i===pas}">${clos(e,i)?'✓ ':''}${h(nomStade(e,i))}</button>`).join('')}</div>
-  ${pt?`<section class="moitie"><span aria-hidden="true">!</span><div><strong>Pulvériser seulement ${nf.format(pt.v)} % ${pt.de}</strong><p>Ne traite pas toute la parcelle à ce stade.</p></div></section>`:''}
+  <div class="seg">${st.map(i=>`<button data-a="pas" data-v="${i}" aria-pressed="${!S.xl&&i===pas}">${clos(e,i)?'✓ ':''}${h(nomStade(e,i))}</button>`).join('')}<button class="ox" data-a="xl" aria-pressed="${!!S.xl}">Feuille Excel</button></div>
+`;
+  if(S.xl)return TETE+vueXl(e);
+  return TETE+`  ${pt?`<section class="moitie"><span aria-hidden="true">!</span><div><strong>Pulvériser seulement ${nf.format(pt.v)} % ${pt.de}</strong><p>Ne traite pas toute la parcelle à ce stade.</p></div></section>`:''}
   ${K?`<section class="clos"><div><strong>✓ Préparation clôturée</strong><span>${leClos(K)}</span>${fini?'':'<b class="pbc">Le protocole ou les prélèvements ont changé depuis : il manque des produits. Rouvre la préparation pour la compléter.</b>'}</div><button data-a="rouvrir">Rouvrir</button></section>`:`<section class="pan"><button class="tit" data-a="plier" data-v="bOuv" aria-expanded="${bO}"><h2>Bouillie</h2><span class="${regle?(mini>rg.vol?'al':'mut'):'al'}">${regle?`${nf.format(rg.vol)} l par objet${bts.length>1?` en ${bts.length} bouteilles (${bts.map(v=>nf.format(v)).join(' + ')} l)`:''}, ${nf.format(rg.lha)} l/ha${mini>rg.vol?' : volume insuffisant':''}`:'à régler pour calculer les quantités'}</span><b>${bO?'Replier':'Modifier'}</b></button>
     ${bO?`<div class="g2">
     <label>Volume appliqué (l/ha)<input id="r-lha" data-r="lha" inputmode="decimal" value="${rg.lha?nf.format(rg.lha).replace(/\s/g,''):''}"></label>
@@ -395,6 +402,7 @@ function vEssai(){
     const L=prods().filter(x=>!x.sortie&&(reste(x)>0||x.code===b.code)).sort((x,y)=>(cle(y.nom)===b.c)-(cle(x.nom)===b.c)||x.nom.localeCompare(y.nom)||x.date.localeCompare(y.date));
     return `<tr><td><b>${h(b.nom)}</b><br><span class="mut">${b.obj.size} objet${b.obj.size>1?'s':''}</span></td><td><div class="choix"><input id="c-${i}" data-code="${h(b.c)}" data-nom="${h(b.nom)}" inputmode="numeric" autocomplete="off" enterkeyhint="next" placeholder="Code" aria-label="Code de réception pour ${h(b.nom)}" value="${p?h(b.code.slice(5)):''}"><select id="l-${i}" data-lien="${h(b.c)}" data-nom="${h(b.nom)}" aria-label="Produit du stock pour ${h(b.nom)}"><option value="">À choisir</option>${[[h(b.nom)+', firme de l\'essai ('+h(fe)+')',L.filter(x=>proche(x.nom,b.c)&&deE(x))],[fk?h(b.nom)+', autres firmes':'Nom correspondant',L.filter(x=>proche(x.nom,b.c)&&!deE(x))],['Autres produits en stock',L.filter(x=>!proche(x.nom,b.c))]].map(([t,G])=>G.length?`<optgroup label="${t}">${G.map(x=>`<option value="${h(x.code)}"${x.code===b.code?' selected':''}>${h(x.nom)} | ${h(x.firme||'firme ?')} | ${h(x.code)} | bac ${h(x.bac||'?')} | reste ${q(reste(x),x.unite)}</option>`).join('')}</optgroup>`:'').join('')}${b.code==='-'?'<option value="-" selected>Non suivi en stock</option>':''}</select></div>${origine(b,p,L,fe,deE)}${b.pb?`<br><span class="al">${h(b.pb)}</span>`:''}${ech?`<br><span class="al">À éliminer depuis le ${jr(echeance(p))}</span>`:''}</td><td class="nb">${regle?q(b.besoin,b.u):'–'}</td><td class="nb ${court?'al':''}">${p?q(s,p.unite)+(court?'<br>insuffisant':''):'–'}</td></tr>${b.pd?lignePredil(b,i,regle):''}`}).join('')}</tbody></table>`:''}</section>`}
   <section><div class="row sp"><h2>Tous les traitements${pt?` <b class="mi">${nf.format(pt.v)} % ${pt.de}</b>`:''}</h2><button data-a="voirTab">Voir tout le tableau</button></div><p class="mut" style="margin:4px 0 10px">${K?'Tableau en lecture seule.':'Touche un produit en haut du tableau, puis touche chaque bouteille où tu l\'as mis. Un V = prélevé et déduit du stock. Touche à nouveau pour corriger.'}</p>
+  ${K?'':`<div class="row dj${datePrep()!==auj()?' avis':''}"><label>Date des prélèvements<input type="date" id="d-prep" data-dprep="1" max="${auj()}" value="${datePrep()}"></label>${datePrep()!==auj()?`<span>Les V que tu coches maintenant sont notés au <b>${jr(datePrep())}</b>.</span><button data-a="dAuj">Revenir à aujourd'hui</button>`:'<span class="mut">À changer si la préparation a eu lieu un autre jour.</span>'}</div>`}
   <div class="${pt?'fil':''}" data-fil="${pt?nf.format(pt.v)+' %':''}"><div id="tab" data-v="${h(e.id)}/${pas}" class="scroll${cols.length<8?' colle':''}"><table class="mat"><thead><tr><th scope="col">Objet</th><th scope="col" class="bt">Bouteille n°</th>${cols.map(c=>`<th scope="col" class="${c.c===S.prod?'act':''}"><button data-a="prod" data-v="${h(c.c)}" aria-pressed="${c.c===S.prod}"><b>${h(c.nom)}</b><small>${c.code==='-'?'non suivi':c.code?(D.produits.get(c.code)?.firme?'<b class="fi">'+h(D.produits.get(c.code).firme)+'</b> ':'')+'bac '+h(D.produits.get(c.code)?.bac||'?'):'<span class="al">à choisir</span>'}</small><small>${c.fait===c.n?'✓ ':''}${c.fait} / ${c.n}</small>${c.pd?.on?'<small class="pdl">prédilution</small>':''}</button></th>`).join('')}</tr></thead>
   <tbody>${O.filter(x=>x.L).map(x=>{const nO=x.o.n,et=pretO(x)?'prêt':'';
     const nb=x.B?.length||1,tete=`<th scope="row" rowspan="${nb}" class="${et?'fait':''}"><button data-a="obj" data-v="${nO}" aria-pressed="${S.obj===nO}">${nO}<small${pt?' class="p50"':''}>${pt?nf.format(pt.v)+' %':et}</small></button></th>`;
@@ -407,7 +415,7 @@ function vEssai(){
   ${e.plan?.length?`<div class="${pt?'fil':''}" data-fil="${pt?nf.format(pt.v)+' %':''}">${vuePlan(e)}</div>`:''}
   ${V.length?`<section><h2>Prélèvements enregistrés</h2><table class="stack"><thead><tr><th>Date</th><th>Personne</th><th>Prélevé</th><th>Objets</th></tr></thead><tbody>${V.sort((a,b)=>b.seq-a.seq).map(m=>{const ob=new Map();for(const x of m.prises||[]){const t=((e.bouteilles||{})[pas]||{})[x.o+'-'+x.b]||x.num;ob.set(x.o,[...(ob.get(x.o)||[]),...(t?[t]:[])])}
     return `<tr><td>${jr(m.date)}</td><td>${h(m.nom)}</td><td>${[...(m.lignes||[]).map(l=>h((D.produits.get(l.code)?.nom||'')+' ('+l.code+')')+' '+q(l.qty,D.produits.get(l.code)?.unite||'')+(l.type==='E'?' (excédent éliminé)':'')),...(m.hors||[]).map(l=>h(l.nom)+' '+q(l.qty,h(l.unite))+(l.type==='E'?' (excédent éliminé)':'')+(l.supprime?' (fiche supprimée)':' (non suivi)'))].join('<br>')}</td><td>${[...ob].map(([o,t])=>h(o)+(t.length?` <span class="mut">(bout. ${h(t.join(', '))})</span>`:'')).join(', ')}</td></tr>`}).join('')}</tbody></table></section>`:''}
-  ${K?'':fini?`<div class="barre fin"><div class="row sp"><div><span id="deb" hidden></span><strong>✓ Tous les produits sont dans les bouteilles</strong><span>Vérifie, puis clôture la préparation.</span></div><button class="p" data-a="cloturer">Clôturer la préparation</button></div></div>`:act?`<div class="barre"><div class="row sp"><div><span id="deb" class="al" hidden>Il y a d'autres objets plus bas : fais défiler le tableau.<br></span><b>${h(act.nom)}</b> <span class="mut">${ap?(ap.firme?h(ap.firme)+', ':'')+h(ap.code)+', bac '+h(ap.bac||'?'):act.code==='-'?'non suivi en stock':'à relier au stock'}</span><br>${act.fait} / ${act.n} bouteilles prélevées${(()=>{const R=[...new Set(O.filter(x=>x.L?.items.some(i=>i.c===act.c&&!i.on)).map(x=>x.o.n))];return act.fait&&R.length&&R.length<=8?`, <b class="al">reste objet${R.length>1?'s':''} ${R.join(', ')}</b>`:''})()}${regle&&act.besoin?act.pd?.on&&act.pd.ok?`, encore ${n2(act.dil)} ml de prédilution (${q(act.besoin,act.u)})`:`, encore ${q(act.besoin,act.u)}`:''}</div><div class="row">${regle&&ap&&act.fait<act.n?`<button data-a="flacon">Changer de flacon</button>`:''}${cols.length>1?`<button class="p" data-a="suiv">Produit suivant</button>`:''}</div></div></div>`:''}`;
+  ${K?'':fini?`<div class="barre fin"><div class="row sp"><div><span id="deb" hidden></span><strong>✓ Tous les produits sont dans les bouteilles</strong><span>Vérifie, puis clôture la préparation.</span></div><button class="p" data-a="cloturer">Clôturer la préparation</button></div></div>`:act?`<div class="barre"><div class="row sp"><div><span id="deb" class="al" hidden>Il y a d'autres objets plus bas : fais défiler le tableau.<br></span><b>${h(act.nom)}</b> <span class="mut">${ap?(ap.firme?h(ap.firme)+', ':'')+h(ap.code)+', bac '+h(ap.bac||'?'):act.code==='-'?'non suivi en stock':'à relier au stock'}</span>${datePrep()!==auj()?` <b class="mi">noté au ${jr(datePrep())}</b>`:''}<br>${act.fait} / ${act.n} bouteilles prélevées${(()=>{const R=[...new Set(O.filter(x=>x.L?.items.some(i=>i.c===act.c&&!i.on)).map(x=>x.o.n))];return act.fait&&R.length&&R.length<=8?`, <b class="al">reste objet${R.length>1?'s':''} ${R.join(', ')}</b>`:''})()}${regle&&act.besoin?act.pd?.on&&act.pd.ok?`, encore ${n2(act.dil)} ml de prédilution (${q(act.besoin,act.u)})`:`, encore ${q(act.besoin,act.u)}`:''}</div><div class="row">${regle&&ap&&act.fait<act.n?`<button data-a="flacon">Changer de flacon</button>`:''}${cols.length>1?`<button class="p" data-a="suiv">Produit suivant</button>`:''}</div></div></div>`:''}`;
 }
 // quantité restante en grand, jauge verte, orange sous 25 %, rouge sous 10 %
 function jaugeR(r,p){const x=Math.max(0,Math.min(100,r/p.vol*100)),n=r>0&&x<1?'<1':Math.round(x);
@@ -429,7 +437,7 @@ const IMPR={
   stock:()=>({t:'Stock',f:'Stock',s:titreStock(),n:stockL().length}),
   perem:()=>({t:'Relevé des dates de péremptions',f:'Releve_des_dates_de_peremptions',s:S.per==='tout'?'Tous les produits':'En stock',n:peremptions().length}),
   cahier:()=>({t:'Cahier de réception '+S.annee,f:'Cahier_de_reception_'+S.annee,s:'Produits reçus en '+S.annee,n:cahierL().length})};
-const btImp=n=>`<button data-a="imprimer" ${n?'':'disabled'}>${window.CIPF?'Imprimer':'Imprimer (PDF)'}</button>`;
+const btImp=n=>`<button data-a="imprimer" ${n?'':'disabled'}>${window.CIPF?'Imprimer vue interface':'Imprimer vue interface (PDF)'}</button>`;
 const enteteImp=()=>{const x=$('imp'),I=IMPR[S.onglet]?.();if(x&&I)x.innerHTML=`<img alt="" src="${window.IMG?.logo||''}"><div><h1>${h(I.t)}</h1><p>${h(I.s)}</p><p>${piedStock(I.n)}</p></div>`};
 addEventListener('beforeprint',enteteImp);
 // Dans Claude, une page ne peut pas ouvrir la fenêtre d'impression : la liste y est remise en PDF, avec la même présentation
@@ -489,14 +497,17 @@ async function imprimer(){
     const I=IMPR[S.onglet]();await dl.save({filename:`CIPF_${I.f}_${auj()}.pdf`,data:PDF[S.onglet](I)});toast("PDF prêt : ouvre-le pour l'imprimer")}
   catch(e){toast(e?.code==='declined'?'Téléchargement annulé':e?.msg||"Le PDF n'a pas pu être enregistré. Réessaie depuis un navigateur.");if(!e?.code&&!e?.msg)console.error(e)}
 }
+// un classeur par année de réception, comme en Excel : l'année choisie dans la liste, sinon l'année en cours
+const anClas=()=>anSt()||(a=>lpAns().includes(a)||!lpAns().length?a:lpAns()[0])(auj().slice(0,4));
 function vStock(){
-  return `<div id="imp"></div><div class="row sp ecr"><h1>Stock</h1><div class="row"><button data-a="import" data-v="fiches">Importer des fiches Excel</button><button data-a="xClasseur" ${D.produits.size?'':'disabled'}>Classeur en Excel</button>${btImp(D.produits.size)}<button data-a="reserve">Produit déjà en réserve</button><button class="p" data-a="reception">Nouvelle réception</button></div></div>
+  return `<div id="imp"></div><div class="row sp ecr"><h1>Stock</h1></div>
+  <div class="row ecr"><button data-a="import" data-v="fiches">Importer CIPF EN003 Classeur de stockage (${auj().slice(0,4)-1})</button><button data-a="xClasseur" ${D.produits.size?'':'disabled'}>Télécharger CIPF EN003 Classeur de stockage (${anClas()})</button>${btImp(D.produits.size)}</div>
   <div class="g2 ecr"><label>Rechercher<input id="cher" type="search" placeholder="Nom, firme, code, matière active, bac" value="${h(S.cher)}"></label><div style="align-self:end" class="seg">${[['stock','En stock'],['fini','Vides ou sortis'],['tout','Tous']].map(([v,t])=>`<button data-a="tri" data-v="${v}" aria-pressed="${S.tri===v}">${t}</button>`).join('')}</div></div>
   <div class="row sp ecr"><div class="row"><span>Trier par</span><div class="seg">${[['nom','Nom du produit'],['code','Code']].map(([v,t])=>`<button data-a="ord" data-v="${v}" aria-pressed="${ordSt()===v}">${t}</button>`).join('')}</div></div>${lpAns().length?`<div class="row leg"><span class="mut">Année de réception</span>${['',...lpAns()].map(a=>`<button data-a="ans" data-v="${a}" class="${a?coulAn(a):''}" aria-pressed="${a===anSt()}">${a||'Toutes'} (${prods().filter(p=>etatSt(p)&&(!a||anCode(p)===a)).length})</button>`).join('')}</div>`:''}</div>
   <table class="stack"><thead><tr><th>Produit</th><th>Code</th><th>Bac</th><th class="rst">Quantité restante</th><th>À éliminer le</th></tr></thead><tbody id="lst">${lignesStock()}</tbody></table>`;
 }
 // Listing produits : une ligne par produit reçu, chaque case s'enregistre dès qu'on la quitte
-const LPT=[['firme','Firme',130],['bac','Bac',70],['lot','N° lot',120]],LPF=[['agreation','N° I/U ou agréation',130],['nature','Nature',140],['matiere','Matière active et concentration',230],['formulation','Formulation',110],['usage','Usage sur culture',170],['mode',"Mode d'action",160],['doses',"Doses d'emploi",140],['delais','Délais',120],['recommandation','Recommandation',220]];
+const LPT=[['firme','Firme',130],['bac','Bac',70],['lot','N° lot',120]],LPF=[['agreation','N° I/U ou agréation',130],['nature','Nature',140],['matiere','Matière active et concentration',230],['formulation','Formulation',110],['usage','Usage sur culture',170],['mode',"Mode d'action",160],['doses',"Doses d'emploi",140],['delais','Délais',120],['recommandation','Recommandation',220],['risque','Phrases de risque (H, EUH, P)',240],['recolte','Destination de la récolte',330]];
 const LPW=[['Produit',230],['Statut du produit',285],...LPT.map(x=>[x[1],x[2]]),['Reçu le',160],['Quantité reçue',110],["Date d'élimination",160],...LPF.map(x=>[x[1],x[2]]),["Fiche d'autorisation",100],['Fiche de sécurité',90],['Toxicité',420]];
 const lpKo=new Map(); // cases refusées ou pas enregistrées : la saisie reste visible, en rouge
 let lpN=0;
@@ -508,7 +519,7 @@ const lpL=()=>{const c=cle(S.chl),an=lpAn();return prods().reverse().filter(p=>(
 function lignesLp(){
   const cel=(p,k,l,v,x='')=>{const ko=lpKo.get(p.code+'/'+k);return `<input id="lp-${h(p.code)}-${k}" data-lp="${k}" data-c="${h(p.code)}" aria-label="${h(l)}, ${h(p.nom)}" autocomplete="off" class="${ko!=null?'ko':''}" value="${h(ko??v??'')}" ${x}>`},
     coche=(p,k,l)=>`<label class="lpc"><input type="checkbox" data-lp="${k}" data-c="${h(p.code)}" aria-label="${h(l)}, ${h(p.nom)}" ${p[k]?'checked':''}></label>`;
-  return lpL().map(p=>`<tr><th scope="row"><button class="lien" data-a="fiche" data-v="${h(p.code)}">${h(p.code)}</button>${cel(p,'nom','Nom du produit',p.nom)}</th><td><select data-lp="statut" data-c="${h(p.code)}" aria-label="Statut, ${h(p.nom)}" class="${p.statut?/non/.test(p.statut)?'non':'oui':''}"><option value="">À choisir</option>${STATUTS.map(x=>`<option${x===p.statut?' selected':''}>${x}</option>`).join('')}</select></td>${LPT.map(([k,l])=>`<td>${cel(p,k,l,p[k],k==='firme'?'list="firmes"':'')}</td>`).join('')}<td>${cel(p,'date','Reçu le',p.date,'type="date"')}</td><td>${p.vol==null?`<button data-a="modProduit" data-v="${h(p.code)}">Compléter</button>`:cel(p,'vol','Quantité reçue',grandQ(p))}</td><td>${cel(p,'elim',"Date d'élimination",echeance(p),'type="date"')}</td>${LPF.map(([k,l])=>`<td>${cel(p,k,l,p[k],k==='agreation'?'':`list="lpd-${k}"`)}</td>`).join('')}<td>${coche(p,'autorisation',"Fiche d'autorisation présente")}</td><td>${coche(p,'securite','Fiche de sécurité présente')}</td><td><div class="lpx">${Object.entries(TOX).map(([k,t])=>`<label title="${t}"><input type="checkbox" data-lp="tox" data-k="${k}" data-c="${h(p.code)}" aria-label="${t}, ${h(p.nom)}" ${p.tox?.includes(k)?'checked':''}>${logo(k,38)}</label>`).join('')}</div></td></tr>`).join('')||'<tr><td colspan="21">Aucun produit ne correspond.</td></tr>';
+  return lpL().map(p=>`<tr><th scope="row"><button class="lien" data-a="fiche" data-v="${h(p.code)}">${h(p.code)}</button>${cel(p,'nom','Nom du produit',p.nom)}</th><td><select data-lp="statut" data-c="${h(p.code)}" aria-label="Statut, ${h(p.nom)}" class="${p.statut?/non/.test(p.statut)?'non':'oui':''}"><option value="">À choisir</option>${STATUTS.map(x=>`<option${x===p.statut?' selected':''}>${x}</option>`).join('')}</select></td>${LPT.map(([k,l])=>`<td>${cel(p,k,l,p[k],k==='firme'?'list="firmes"':'')}</td>`).join('')}<td>${cel(p,'date','Reçu le',p.date,'type="date"')}</td><td>${p.vol==null?`<button data-a="modProduit" data-v="${h(p.code)}">Compléter</button>`:cel(p,'vol','Quantité reçue',grandQ(p))}</td><td>${cel(p,'elim',"Date d'élimination",echeance(p),'type="date"')}</td>${LPF.map(([k,l])=>k==='recolte'?`<td><select id="lp-${h(p.code)}-recolte" data-lp="recolte" data-c="${h(p.code)}" aria-label="${l}, ${h(p.nom)}">${optRecolte(p.recolte)}</select></td>`:`<td>${cel(p,k,l,p[k],k==='agreation'?'':`list="lpd-${k}"`)}</td>`).join('')}<td>${coche(p,'autorisation',"Fiche d'autorisation présente")}</td><td>${coche(p,'securite','Fiche de sécurité présente')}</td><td><div class="lpx">${toxDe(p).map(([k,t])=>`<label title="${t}"><input type="checkbox" data-lp="tox" data-k="${k}" data-c="${h(p.code)}" aria-label="${t}, ${h(p.nom)}" ${p.tox?.includes(k)?'checked':''}>${logo(k,38)}</label>`).join('')}</div></td></tr>`).join('')||'<tr><td colspan="23">Aucun produit ne correspond.</td></tr>';
 }
 function vProduits(){
   const lp=(k)=>[...new Set(prods().map(p=>txt(p[k])).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr')).map(v=>`<option value="${h(v)}">`).join('');
@@ -541,6 +552,7 @@ function changerLp(t){
   if(t.type==='checkbox'){poserProduit(c,{[k]:t.checked},k);return}
   const v=t.value.trim(),non=m=>{lpKo.set(c+'/'+k,v);t.classList.add('ko');lpMaj();toast(m)};
   if(k==='statut'){t.className=v?/non/.test(v)?'non':'oui':'';poserProduit(c,{statut:v},k);return}
+  if(k==='recolte'&&v&&!RECOLTE[v])return non('La destination de la récolte est un chiffre de 1 à 6.');
   if(k==='nom'&&!v)return non('Indique le nom du produit.');
   if(k==='date'){if(!v)return non('Indique la date de réception.');if(v.slice(0,4)!==c.slice(5,9))return non(`L'année doit être celle du code : ${c.slice(5,9)}.`);
     const e=$('lp-'+c+'-elim');if(e&&!p.elim)e.value=CALC.plusAns(v,2)}
@@ -626,7 +638,8 @@ function vCommandes(){
 function vCahier(){
   const an=[...new Set([auj().slice(0,4),...prods().map(p=>p.code.slice(5,9))])].sort().reverse();if(!an.includes(S.annee))S.annee=an[0];
   const L=cahierL();
-  return `<style>@page{size:A4 landscape}</style><div id="imp"></div><div class="row sp ecr"><h1>Cahier de réception</h1><div class="row"><button data-a="xCahier" ${L.length?'':'disabled'}>Cahier ${S.annee} en Excel</button>${btImp(L.length)}<button class="p" data-a="reception">Nouvelle réception</button></div></div>
+  return `<style>@page{size:A4 landscape}</style><div id="imp"></div><div class="row sp ecr"><h1>Cahier de réception</h1><button class="p gros" data-a="reception">+ Nouvelle réception</button></div>
+  <div class="row ecr"><button data-a="xCahier" ${L.length?'':'disabled'}>CIPF EN002 Cahier de réception GEP (${S.annee})</button><button data-a="etiq" ${D.produits.size?'':'disabled'}>Créer une étiquette produit</button>${btImp(L.length)}</div>
   <div class="seg ecr">${an.map(a=>`<button data-a="annee" data-v="${a}" aria-pressed="${a===S.annee}">${a}</button>`).join('')}</div>
   ${L.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Code</th><th>Produit</th><th>Firme</th><th class="nb">Volume</th><th>Autorisation</th><th>Sécurité</th><th>Reçu par</th><th>Date de sortie</th><th class="ecr"></th></tr></thead><tbody>${L.map(p=>`<tr data-a="fiche" data-v="${h(p.code)}"><td>${jr(p.date)}</td><td><button class="lien" data-a="fiche" data-v="${h(p.code)}">${h(p.code)}</button></td><td>${h(p.nom)}</td><td>${h(p.firme)}</td><td class="nb">${p.vol==null?'<span class="al">à compléter</span>':q(p.vol,p.unite)}</td><td>${p.autorisation?'OK':'<span class="al">manque</span>'}</td><td>${p.securite?'OK':'<span class="al">manque</span>'}</td><td class="nw">${h(p.nomRecep)}</td><td><input type="date" class="dt" id="s-${h(p.code)}" data-a="rien" data-sortie="${h(p.code)}" value="${h(sortieCahier(p))}" aria-label="Date de sortie de ${h(p.code)}"><span class="pr">${sortieCahier(p)?jr(sortieCahier(p)):''}</span></td><td class="ecr">${admin()?`<button class="r" data-a="suppr" data-v="${h(p.code)}" aria-label="Supprimer ${h(p.code)}">Supprimer</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:`<div class="vide"><h2>Aucune réception en ${S.annee}</h2><p>Chaque produit reçu crée sa ligne ici et sa fiche de stockage.</p></div>`}`;
 }
@@ -643,7 +656,12 @@ const chQui=(id,lab,v='')=>{const L=noms();if(v&&!L.includes(v))L.push(v);
 const idPers=n=>'personnes/p'+cle(n).normalize('NFD').replace(/[^a-z0-9]+/g,'-');
 // Situation du produit face à l'agrément
 const STATUTS=['Produit agréé','Produit agréé pour essai GEP','Produit non agréé pour essai GEP','Produit non agréé pour autre essai'];
-const champs=['statut','nom','firme','lot','agreation','nature','matiere','formulation','usage','mode','doses','delais','recommandation','bac'];
+// Destination de la récolte : la fiche garde le numéro, seul imprimé sur l'étiquette
+const RECOLTE={1:"Pas d'application",2:'Non destinée à la consommation humaine ou animale',3:'Doit être détruite, sauf si la LMR de la s.a. du produit partenaire est respectée',4:'Peut être commercialisée',5:'Doit être détruite',6:'Dérogation à la destruction'};
+const optRecolte=v=>`<option value="">À choisir</option>${Object.entries(RECOLTE).map(([n,t])=>`<option value="${n}"${n===String(v||'')?' selected':''}>${n} = ${t}</option>`).join('')}`;
+const champs=['statut','nom','firme','lot','agreation','nature','matiere','formulation','usage','mode','doses','delais','recommandation','bac','recolte','risque'];
+// symboles proposés : ceux qu'utilise le CIPF ; un autre déjà coché dans une fiche reste visible
+const TOXU=['GHS02','GHS05','GHS06','GHS07','GHS08','GHS09'],toxDe=p=>Object.entries(TOX).filter(([k])=>TOXU.includes(k)||p.tox?.includes(k));
 const logo=(k,n)=>window.IMG?.[k]?`<img class="ghs" src="${IMG[k]}" alt="${h(TOX[k])}" width="${n}" height="${n}">`:'';
 const unites=u=>[['l','litres (l)'],['ml','ml'],['kg','kg'],['g','g']].map(([v,t])=>`<option value="${v}"${v===u?' selected':''}>${t}</option>`).join('');
 const NUM_IU='G17/14'; // proposé par défaut, modifiable
@@ -655,16 +673,51 @@ function formProduit(p){
   <label class="agr">Statut du produit<select id="f-statut"><option value="">À choisir</option>${STATUTS.map(x=>`<option${x===p.statut?' selected':''}>${x}</option>`).join('')}</select></label>
   <div class="g2">${ch('f-firme','Firme',p.firme)}${ch('f-bac','N° bac',p.bac)}${ch('f-lot','N° lot',p.lot)}</div>
   <div class="row"><label class="c"><input type="checkbox" id="f-autorisation" ${p.autorisation?'checked':''}>Fiche d'autorisation présente</label><label class="c"><input type="checkbox" id="f-securite" ${p.securite?'checked':''}>Fiche de sécurité présente</label></div>
-  <h3>Fiche de stockage</h3><div class="g2"><label>Date d'élimination<input type="date" id="f-elim" data-auto="${CALC.plusAns(p.date,2)}" value="${h(echeance(p))}"><span class="mut">Par défaut : 2 ans après la réception</span></label>${ch('f-agreation',"N° I/U ou d'agréation",p.agreation||NUM_IU)}${ch('f-nature','Nature (herbicide, fongicide…)',p.nature)}${ch('f-matiere','Matière active et concentration',p.matiere)}${ch('f-formulation','Formulation (EC, SC, WG…)',p.formulation)}${ch('f-usage','Usage sur culture',p.usage)}${ch('f-mode',"Mode d'action",p.mode)}${ch('f-doses',"Doses d'emploi",p.doses)}${ch('f-delais','Délais',p.delais)}${ch('f-recommandation','Recommandation',p.recommandation)}</div>
-  <fieldset><legend>Toxicité</legend><div class="pi">${Object.entries(TOX).map(([k,t])=>`<label class="c"><input type="checkbox" id="f-${k}" ${p.tox?.includes(k)?'checked':''}>${logo(k,52)}<span>${t}</span></label>`).join('')}</div></fieldset>`;
+  <h3>Fiche de stockage</h3><div class="g2"><label>Date d'élimination<input type="date" id="f-elim" data-auto="${CALC.plusAns(p.date,2)}" value="${h(echeance(p))}"><span class="mut">Par défaut : 2 ans après la réception</span></label>${ch('f-agreation',"N° I/U ou d'agréation",p.agreation||NUM_IU)}${ch('f-nature','Nature (herbicide, fongicide…)',p.nature)}${ch('f-matiere','Matière active et concentration',p.matiere)}${ch('f-formulation','Formulation (EC, SC, WG…)',p.formulation)}${ch('f-usage','Usage sur culture',p.usage)}${ch('f-mode',"Mode d'action",p.mode)}${ch('f-doses',"Doses d'emploi",p.doses)}${ch('f-delais','Délais',p.delais)}${ch('f-recommandation','Recommandation',p.recommandation)}</div><label>Destination de la récolte<select id="f-recolte">${optRecolte(p.recolte)}</select><span class="mut">Seul le numéro est imprimé sur l'étiquette.</span></label>
+  <fieldset><legend>Toxicité</legend><div class="pi">${toxDe(p).map(([k,t])=>`<label class="c"><input type="checkbox" id="f-${k}" ${p.tox?.includes(k)?'checked':''}>${logo(k,52)}<span>${t}</span></label>`).join('')}</div>${ch('f-risque','Phrases de risque et conseils de prudence',p.risque,'placeholder="H315, H317, P280…" autocomplete="off"')}</fieldset>`;
 }
 // la date proposée suit la date de réception tant qu'elle n'a pas été changée à la main
 function majElim(){const x=$('f-elim'),d=$('f-date');if(!x||!d)return;const n=CALC.plusAns(d.value,2);if(!x.value||x.value===x.dataset.auto)x.value=n;x.dataset.auto=n}
-const lireProduit=()=>({elim:val('f-elim')===$('f-elim').dataset.auto?'':val('f-elim'),...Object.fromEntries(champs.map(c=>[c,val('f-'+c)])),autorisation:val('f-autorisation'),securite:val('f-securite'),tox:Object.keys(TOX).filter(k=>val('f-'+k))});
+const lireProduit=()=>({elim:val('f-elim')===$('f-elim').dataset.auto?'':val('f-elim'),...Object.fromEntries(champs.map(c=>[c,val('f-'+c)])),autorisation:val('f-autorisation'),securite:val('f-securite'),tox:Object.keys(TOX).filter(k=>$('f-'+k)?.checked)});
 const suivant=(an,M)=>Math.max(0,...[...M.values()].filter(p=>p.code.startsWith('CIPF-'+an+'-')).map(p=>+p.code.slice(10)))+1;
+/* étiquettes */
+// ETQ.P : place (0 = en haut à gauche) -> code du produit ; ETQ.c : produit en main, à poser en touchant une place
+let ETQ={P:{},c:''};
+// Feuilles créées par l'équipe : partagées dans fichiers/planches, avec une copie sur l'appareil
+let PLX=lsGet('planches',[]);
+const lirePl=async()=>{const s=await attendre(db.doc('fichiers/planches').get());const L=s.exists?s.data().L||[]:[];PLX=L;lsSet('planches',L);return L};
+const ecrirePl=fn=>verrou('planches',async()=>{const L=fn(await lirePl());await attendre(db.doc('fichiers/planches').set({L}));PLX=L;lsSet('planches',L)});
+const nEtq=()=>{const n=lsGet('planche',4);return ETIQ.PL[n]||PLX.some(x=>x.id===n)?n:4},plEtq=()=>ETIQ.forme(ETIQ.PL[nEtq()]||PLX.find(x=>x.id===nEtq())),nbEtq=()=>{const P=plEtq();return P.c*P.r};
+const mmT=v=>String(Math.round(v*10)/10).replace('.',',');
+const btPl=()=>{const n=nEtq();return `<div class="seg">${[4,6,8].map(x=>[x,x+' étiquettes']).concat(PLX.map(x=>[x.id,x.nom])).map(([v,t])=>`<button type="button" data-a="etqN" data-v="${h(v)}" aria-pressed="${v===n}">${h(t)}</button>`).join('')}<button type="button" data-a="planche" data-v="">+ Créer une feuille</button></div>${PLX.some(x=>x.id===n)?`<p style="margin:10px 0 0"><button type="button" class="lien" data-a="planche" data-v="${h(n)}">Modifier ou supprimer cette feuille</button></p>`:''}`};
+// places déjà imprimées de la feuille en cours, par taille de planche, retenues sur l'appareil
+const useEtq=()=>lsGet('etqU',{})[nEtq()]||{},poserUse=u=>lsSet('etqU',{...lsGet('etqU',{}),[nEtq()]:u});
+const finEtq=()=>{ETQ.vu='';const u={...useEtq(),...Object.fromEntries(Object.entries(ETQ.P).map(([i,c])=>[i,D.produits.get(c)?.nom||c]))};poserUse(Object.keys(u).length>=nbEtq()?{}:u);ETQ.P={}}; // feuille entièrement utilisée : on repart d'une neuve
+const natMode=p=>[p.nature,p.mode].map(x=>txt(x)).filter(x=>x&&!/^[-/]$/.test(x)).join(', ');
+const plein=x=>/^[-/]$/.test(txt(x))?'':txt(x);
+const donneesEtq=p=>({code:p.code,nom:p.nom,dateLab:'Date expiration',date:echeance(p)?jr(echeance(p)).slice(3):'',matiere:plein(p.matiere),nature:natMode(p),formulation:plein(p.formulation),agreation:plein(p.agreation),lot:txt(p.lot),quantite:p.vol==null?'':grand(p.vol,p.unite),culture:(x=>x[0].toUpperCase()+x.slice(1))(plein(p.usage)||'Maïs'),recolte:p.recolte||'',risque:plein(p.risque),firme:p.firme||'',tox:Object.keys(TOX).filter(k=>p.tox?.includes(k))});
+const manqueEtq=p=>{const x=donneesEtq(p);return[['date',"la date d'expiration"],['matiere','la matière active'],['nature','la nature'],['formulation','la formulation'],['agreation',"le n° d'autorisation"],['lot','le n° de lot'],['quantite','la quantité'],['recolte','la destination de la récolte'],['risque','les phrases de risque'],['firme','la firme']].filter(([k])=>!x[k]).map(([,t])=>t).concat(x.tox.length?[]:['les symboles de danger'])};
+const PAPIER={A4:[210,297],A5:[148,210],A6:[105,148],'A5 couché':[210,148],'A6 couché':[148,105]};
+function lireFeuille(){const x={},T={W:'la largeur du papier',H:'la hauteur du papier',ha:'le bord du haut',ba:'le bord du bas',ga:'le bord de gauche',dr:'le bord de droite',ex:"l'espace en largeur",ey:"l'espace en hauteur"};
+  for(const k in T){const v=num(val('p-'+k)||(/^[WH]$/.test(k)?'':'0'));oblig(v!=null&&v>=0,`Vérifie ${T[k]}.`);x[k]=v}
+  oblig(x.W>=40&&x.H>=40&&x.W<=330&&x.H<=490,'Le papier doit faire entre 40 et 330 mm de large, et au plus 490 mm de haut.');
+  for(const[k,t]of[['c','en largeur'],['r','en hauteur']]){const v=num(val('p-'+k));oblig(Number.isInteger(v)&&v>0&&v<=20,`Indique le nombre d'étiquettes ${t}, de 1 à 20.`);x[k]=v}
+  const P=ETIQ.forme(x);oblig(P.l>=15&&P.h>=10,"Avec ces bords, il ne reste pas assez de place pour les étiquettes.");return x}
+function corpsEtq(){const Pl=plEtq(),n=Pl.c*Pl.r,U=useEtq();for(const i in ETQ.P)if(+i>=n||!D.produits.has(ETQ.P[i]))delete ETQ.P[i];
+  const pr=ETQ.c&&D.produits.get(ETQ.c),C=[...new Set(Object.values(ETQ.P))],k=Object.keys(ETQ.P).length,coul=c=>'an'+C.indexOf(c)%6,mq=c=>manqueEtq(D.produits.get(c)).length,vides=Array.from({length:n},(_,i)=>i).filter(i=>!ETQ.P[i]&&!U[i]).length;
+  return `<label class="etqC"><b>1. Choisis le produit</b><select id="e-prod"><option value="">À choisir</option>${prods().filter(p=>!p.sortie||p.code===ETQ.c).map(p=>`<option value="${h(p.code)}"${p.code===ETQ.c?' selected':''}>${h(p.nom)} | ${h(p.code)}</option>`).join('')}</select>${pr&&echeance(pr)?`<span>Date d'expiration sur l'étiquette : <b style="font-size:inherit">${jr(echeance(pr)).slice(3)}</b>${pr.elim?'':' (2 ans après la réception)'}. <button type="button" class="lien" data-a="modProduit" data-v="${h(pr.code)}">Changer</button></span>`:''}</label>
+  ${[...new Set([...(pr?[ETQ.c]:[]),...C])].map(c=>{const p=D.produits.get(c),m=manqueEtq(p);return m.length?`<div class="etqM" role="status"><b>Étiquette incomplète : ${h(p.nom)}</b><p>Il manque :</p><ul>${m.map(x=>`<li>${h(x)}</li>`).join('')}</ul><button type="button" class="p" data-a="modProduit" data-v="${h(c)}">Compléter la fiche</button></div>`:''}).join('')}
+  <div><b>2. Touche sur la feuille ${pr?`les places où imprimer « ${h(pr.nom)} »`:'les places à imprimer'}</b><p class="mut">Pour un autre produit, change le produit ci-dessus, puis touche d'autres places. Touche une étiquette pour l'enlever.</p></div>
+  <div class="plq${n>10?' mini':''}" style="--c:${Pl.c};--r:${Pl.r};aspect-ratio:${Pl.W}/${Pl.H}">${Array.from({length:n},(_,i)=>{const c=ETQ.P[i],p=c&&D.produits.get(c);
+    return p?`<button type="button" data-a="etqP" data-v="${i}" class="occ ${coul(c)}${mq(c)?' mq':''}" aria-label="Place ${i+1} : ${h(p.nom)}${mq(c)?`, il manque ${mq(c)} info${mq(c)>1?'s':''}`:''}. Enlever"><b>${h(p.nom)}</b><span>${h(c)}</span>${mq(c)?`<em>${mq(c)} info${mq(c)>1?'s':''} manquante${mq(c)>1?'s':''}</em>`:''}<i aria-hidden="true">✕</i></button>`
+      :`<button type="button" data-a="etqP" data-v="${i}" class="${U[i]?'use':''}" aria-label="Place ${i+1}, ${U[i]?'déjà imprimée':'libre'}">${U[i]?`<span>Déjà imprimée</span><span>${h(U[i])}</span>`:`<span>Place libre</span>${pr?'<b class="plus">+</b>':''}`}</button>`}).join('')}</div>
+  <div class="row"><button type="button" data-a="etqT" ${pr&&vides?'':'disabled'}>Remplir toutes les places libres</button><button type="button" data-a="etqV" ${k||Object.keys(U).length?'':'disabled'}>Nouvelle feuille vide</button></div>
+  <p id="etqR"><b>${k?`${k} étiquette${k>1?'s':''} à imprimer : ${C.map(c=>`${h(D.produits.get(c).nom)} (${Object.values(ETQ.P).filter(x=>x===c).length})`).join(', ')}`:"Aucune étiquette sur la feuille pour l'instant."}</b> Les autres places restent blanches.</p>`}
+const majEtq=()=>{$('etq').innerHTML=corpsEtq()};
 const DLG={
 reception:{html:a=>`<h2>${a?.anc?'Produit déjà en réserve':a?.cmd?'Réceptionner '+h(a.nom):'Nouvelle réception'}</h2>${a?.cmd?`<p>Commande chez ${h(a.firme||'?')}, bidon ${a.rang} sur ${a.nb}. Corrige la quantité si le bidon reçu est différent.</p>`:''}${a?.anc?"<p>Reprends le code et la date de la fiche papier. La fiche continuera ici avec la quantité restante.</p>":''}<div class="g2">${ch('f-date',a?.anc?"Date de réception d'origine *":'Date de réception *',a?.anc?'':auj(),'type="date"')}${ch('f-sortie','Date de sortie',a?.anc?'':auj(),'type="date"')}${ch('f-num',a?.anc?'N° du code (41 pour CIPF-2025-41) *':'N° dans l\'année *',a?.anc?'':suivant(auj().slice(0,4),D.produits),'inputmode="numeric"')}${chQui('f-qui','Reçu par *',nom())}</div>
   <p>Code attribué : <b id="codeV"></b></p>
+  <label class="etqD"><input type="checkbox" id="f-etiq"><span><b>Préparer une étiquette</b>La fenêtre des étiquettes s'ouvrira après l'enregistrement.</span></label>
   <div class="g2">${ch('f-vol',a?.anc?"Quantité reçue à l'origine *":'Quantité reçue *',a?.vol||'','inputmode="decimal"')}${a?.anc?ch('f-reste',"Quantité restante aujourd'hui *",'','inputmode="decimal"'):''}<label>Unité<select id="f-un">${unites(a?.un)}</select></label></div>${formProduit({nom:a?.nom,firme:a?.firme})}${pied('Enregistrer')}`,
   maj(ev){if(!ev||ev.target.id==='f-date'){majElim();const x=$('f-sortie'),n=val('f-date');if(!x.value||x.value===x.dataset.auto)x.value=n;x.dataset.auto=n}if(ev?.target.id==='f-date'&&val('f-date')&&!$('f-reste'))$('f-num').value=suivant(val('f-date').slice(0,4),D.produits);$('codeV').textContent=val('f-date')&&num(val('f-num'))?codeF():'à compléter'},
   async ok(a){const v=num(val('f-vol')),un=val('f-un'),n=num(val('f-num')),p=lireProduit();
@@ -679,7 +732,43 @@ reception:{html:a=>`<h2>${a?.anc?'Produit déjà en réserve':a?.cmd?'Réception
         const an=code.slice(5,9),n=1+Math.max(0,...[...(await frais('produits')).keys()].filter(k=>k.startsWith('CIPF-'+an+'-')).map(k=>+k.slice(10)||0));$('f-num').value=n;$('codeV').textContent=`CIPF-${an}-${String(n).padStart(2,'0')}`;
         throw{msg:`Le code ${code} vient d'être pris par quelqu'un d'autre. Le suivant est proposé : CIPF-${an}-${String(n).padStart(2,'0')}. Appuie à nouveau sur Enregistrer.`}}await ecrire('produits/'+code,d)});
     if(a?.c){D.produits.set(code,{...d,id:code});await relier(a,code)}
-    toast(`${p.nom} enregistré sous ${code}`)}},
+    toast(`${p.nom} enregistré sous ${code}`);if(val('f-etiq')){D.produits.set(code,{...d,id:code});return()=>ouvrir('etiq',code)}}},
+// Étiquettes : la planche, la première place libre, les produits et le nombre d'exemplaires
+etiq:{html:code=>{if(code)ETQ.c=code;
+  charge(window.CIPF?'jspdf.umd.min.js':'https://cdn.jsdelivr.net/npm/jspdf@3.0.3/dist/jspdf.umd.min.js').catch(()=>{});
+  lirePl().then(()=>{if($('etqB')){$('etqB').innerHTML=btPl();majEtq()}},()=>{});return `<h2>Créer une étiquette produit</h2><fieldset><legend>Feuille d'étiquettes dans l'imprimante</legend><div id="etqB">${btPl()}</div></fieldset>
+  <div id="etq" class="etq">${corpsEtq()}</div>
+  <details><summary>Réglage de l'imprimante</summary><p class="mut">Si le texte est décalé sur la planche, corrige ici, en millimètres. Gardé sur cet appareil.</p><div class="g2">${ch('e-dx','Vers la droite (mm, négatif : vers la gauche)',lsGet('etqX',0),'inputmode="text"')}${ch('e-dy','Vers le bas (mm, négatif : vers le haut)',lsGet('etqY',0),'inputmode="text"')}</div></details>${pied('Créer le PDF')}`},
+  maj(ev){const t=ev?.target;if(!t)return;
+    if(t.id==='e-prod'){ETQ.c=t.value;majEtq()}},
+  async ok(){const K=Object.entries(ETQ.P);oblig(K.length,ETQ.c?"Touche d'abord sur la feuille la place où imprimer l'étiquette.":"Choisis d'abord un produit, puis touche une place sur la feuille.");oblig(window.jspdf,"Le module d'impression n'est pas encore chargé. Vérifie la connexion, puis réessaie.");
+    // étiquette incomplète : on prévient une fois, puis on laisse imprimer
+    const inc=[...new Set(K.map(x=>x[1]))].filter(c=>manqueEtq(D.produits.get(c)).length),sig=JSON.stringify([inc.map(c=>[c,manqueEtq(D.produits.get(c))])]);
+    if(inc.length&&ETQ.vu!==sig){ETQ.vu=sig;throw{msg:`Il manque des infos sur l'étiquette de ${inc.map(c=>D.produits.get(c).nom).join(', ')}. Complète la fiche, ou appuie encore sur « Créer le PDF » pour imprimer avec des cases vides.`}}
+    const mm=i=>{const t=val(i).replace('−','-'),v=num(t.replace(/^-/,''))==null?null:num(t.replace(/^-/,''))*(t[0]==='-'?-1:1);oblig(v!=null&&Math.abs(v)<=20,'Le réglage doit être un nombre entre -20 et 20 mm.');return v},dx=mm('e-dx'),dy=mm('e-dy');lsSet('etqX',dx);lsSet('etqY',dy);
+    const{d,trop}=ETIQ.planche(K.map(([i,c])=>[+i,donneesEtq(D.produits.get(c))]),plEtq(),dx,dy);oblig(!trop.length,`Il y a trop de texte pour une étiquette de cette taille : ${[...new Set(trop)].join(', ')}. Choisis une feuille avec de plus grandes étiquettes.`);
+    const f=`CIPF_Etiquettes_${auj()}.pdf`;
+    // site de l'équipe : le PDF s'ouvre dans un nouvel onglet, prêt à imprimer ; sinon il est téléchargé
+    if(window.CIPF){const u=URL.createObjectURL(d.output('blob')),o=window.open(u,'_blank');setTimeout(()=>URL.revokeObjectURL(u),600000);if(o){finEtq();toast('Étiquettes ouvertes dans un nouvel onglet : imprime à 100 %');return}}
+    if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
+    try{await dl.save({filename:f,data:d.output('arraybuffer')})}catch(e){throw{msg:e?.code==='declined'?'Téléchargement annulé.':"Le PDF n'a pas pu être enregistré. Réessaie."}}
+    finEtq();toast('PDF prêt : ouvre-le et imprime à 100 %')}},
+// Une feuille d'étiquettes à soi : papier, bords non collants, nombre d'étiquettes
+planche:{html:id=>{const x=PLX.find(p=>p.id===id)||{nom:'',W:210,H:297,ha:10,ba:10,ga:5,dr:5,c:2,r:4,ex:0,ey:0},v=k=>mmT(x[k]),pap=Object.entries(PAPIER).find(([,[a,b]])=>a===x.W&&b===x.H)?.[0]||'x',mm='inputmode="decimal" autocomplete="off"';
+  return `<h2>${id?'Modifier la feuille':"Créer une feuille d'étiquettes"}</h2><div class="g2">${ch('p-nom','Nom de la feuille *',x.nom,'placeholder="Par exemple : A5, 4 étiquettes" autocomplete="off"')}<label>Papier<select id="p-pap">${Object.keys(PAPIER).map(k=>`<option${k===pap?' selected':''}>${k}</option>`).join('')}<option value="x"${pap==='x'?' selected':''}>Autre taille</option></select></label></div>
+  <div class="plD"><div style="display:grid;gap:14px;align-content:start"><div class="g3" id="p-dim">${ch('p-W','Largeur du papier (mm)',v('W'),mm)}${ch('p-H','Hauteur du papier (mm)',v('H'),mm)}</div>
+  <fieldset><legend>Bords non collants (mm)</legend><div class="g3">${ch('p-ha','Haut',v('ha'),mm)}${ch('p-ba','Bas',v('ba'),mm)}${ch('p-ga','Gauche',v('ga'),mm)}${ch('p-dr','Droite',v('dr'),mm)}</div></fieldset>
+  <fieldset><legend>Nombre d'étiquettes</legend><div class="g3">${ch('p-c','En largeur',x.c,'inputmode="numeric"')}${ch('p-r','En hauteur',x.r,'inputmode="numeric"')}</div></fieldset>
+  <fieldset><legend>Espace entre deux étiquettes (mm)</legend><p class="mut">0 si elles se touchent.</p><div class="g3">${ch('p-ex','En largeur',v('ex'),mm)}${ch('p-ey','En hauteur',v('ey'),mm)}</div></fieldset></div>
+  <div id="p-vue"></div></div>${pied('Enregistrer la feuille',id?`<button type="button" class="r" data-a="plSup" data-v="${h(id)}">Supprimer</button>`:'')}`},
+  maj(ev){if(ev?.target.id==='p-pap'&&PAPIER[val('p-pap')]){const[a,b]=PAPIER[val('p-pap')];$('p-W').value=a;$('p-H').value=b}
+    if(ev&&/^p-[WH]$/.test(ev.target.id))$('p-pap').value='x';$('p-dim').hidden=val('p-pap')!=='x';
+    let t;try{const P=ETIQ.forme(lireFeuille());t=`<div class="plA" style="aspect-ratio:${P.W}/${P.H}">${Array.from({length:P.c*P.r},(_,i)=>`<i style="left:${(P.x+i%P.c*P.px)/P.W*100}%;top:${(P.y+Math.floor(i/P.c)*P.py)/P.H*100}%;width:${P.l/P.W*100}%;height:${P.h/P.H*100}%"></i>`).join('')}</div><p><b>${P.c*P.r} étiquette${P.c*P.r>1?'s':''} de ${mmT(P.l)} × ${mmT(P.h)} mm</b><br><span class="mut">Mesure une étiquette à la latte : si ce n'est pas la même taille, corrige les bords.</span></p>${ETIQ.tient(P)?'':`<p class="al">Ces étiquettes sont trop petites pour tout le texte du modèle CIPF.</p>`}`}catch(e){t=`<p class="al">${h(e?.msg||'Complète les mesures.')}</p>`}
+    $('p-vue').innerHTML=t},
+  async ok(id){const x=lireFeuille(),nom=val('p-nom');oblig(nom,'Donne un nom à la feuille.');oblig(!PLX.some(p=>p.id!==id&&cle(p.nom)===cle(nom)),'Une feuille porte déjà ce nom.');
+    const P=ETIQ.forme(x);if(window.jspdf)oblig(ETIQ.tient(P),"Ces étiquettes sont trop petites pour tout le texte du modèle CIPF. Vérifie les mesures.");
+    const y={...x,nom,id:id||'p'+Date.now().toString(36)};await ecrirePl(L=>[...L.filter(p=>p.id!==y.id),y].sort((a,b)=>a.nom.localeCompare(b.nom,'fr',{numeric:true})));
+    if(id){const u=lsGet('etqU',{});delete u[id];lsSet('etqU',u)}ETQ.P={};lsSet('planche',y.id);toast(`Feuille « ${nom} » enregistrée`);return()=>ouvrir('etiq','')}},
 commande:{html:()=>`<h2>Nouvelle commande</h2><div class="g2">${ch('c-firme','Firme *','','list="firmes" autocomplete="off"')}${ch('c-date','Date de commande *',auj(),'type="date"')}${chQui('c-qui','Commandé par',nom())}</div>
   <h3>Produits commandés</h3><div class="lc lct mut"><span>Produit</span><span>Bidons</span><span>Volume</span><span>Unité</span></div><div id="lc" style="display:grid;gap:12px">${ligneC()}</div><div><button type="button" data-a="plusC">Ajouter un produit</button></div>${pied('Enregistrer la commande')}`,
   async ok(a,id){const f=val('c-firme');oblig(f,'Indique la firme.');oblig(val('c-date'),'Indique la date.');
@@ -693,12 +782,12 @@ cmdEdit:{html:c=>{const x=D.commandes.get(c),k=x.vol>=1000?1000:1,u=x.unite==='m
 cmdSuppr:{html:c=>{const x=D.commandes.get(c),n=recus(x).length;return `<h2>Supprimer cette commande ?</h2><p>${h(x.nom)}, ${h(x.firme)}, ${x.nb} × ${grand(x.vol,x.unite)}</p>${n?'<p>Les produits déjà reçus restent dans le cahier et dans le stock.</p>':''}${pied('Supprimer')}`},
   async ok(c){await attendre(db.doc('commandes/'+c).delete());toast('Commande supprimée')}},
 fiche:{html:c=>{const p=D.produits.get(c);if(!p)return '<p>Ce produit a été supprimé.</p>'+pied();const R=reg(p),r=R.at(-1).fin;
-  const I=[['Lot',p.lot],['Agréation',p.agreation],['Nature',p.nature],['Matière active',p.matiere],['Formulation',p.formulation],['Usage',p.usage],["Mode d'action",p.mode],["Doses d'emploi",p.doses],['Délais',p.delais],['Recommandation',p.recommandation]].filter(x=>x[1]);
+  const I=[['Lot',p.lot],['Agréation',p.agreation],['Nature',p.nature],['Matière active',p.matiere],['Formulation',p.formulation],['Usage',p.usage],["Mode d'action",p.mode],["Doses d'emploi",p.doses],['Délais',p.delais],['Recommandation',p.recommandation],['Phrases de risque',p.risque],['Destination de la récolte',RECOLTE[p.recolte]&&`${p.recolte} = ${RECOLTE[p.recolte]}`]].filter(x=>x[1]);
   return `<div class="row sp"><div><h2>${h(p.nom)}</h2><p>${p.statut?`<b class="gd stt${/non/.test(p.statut)?' non':''}">${h(p.statut)}</b>`:'<span class="mut">Statut du produit non indiqué</span>'}</p><p>${p.firme?`<b>${h(p.firme)}</b>`:'<span class="mut">Firme non indiquée</span>'}, ${h(p.code)}, bac ${h(p.bac||'non indiqué')}</p></div><strong style="font-size:32px">${q(r,p.unite)}</strong></div>
   <p>${echeance(p)?'À éliminer le '+jr(echeance(p)):"Date d'élimination inconnue"}${p.sortie?`. Sorti le ${jr(p.sortie)}`:''}</p>
   ${p.tox?.length?`<div class="tox">${Object.keys(TOX).filter(k=>p.tox.includes(k)).map(k=>`<figure>${logo(k,84)}<figcaption>${TOX[k]}</figcaption></figure>`).join('')}</div>`:`<div class="row"><span class="mut">Aucun logo de toxicité indiqué.</span><button type="button" data-a="modProduit" data-v="${h(c)}">Ajouter les logos</button></div>`}
   ${incomplet(p)?`<div class="pan"><p class="al">Il manque la date de réception ou la quantité.</p><button type="button" data-a="modProduit" data-v="${h(c)}">Compléter la fiche</button></div>`:''}
-  <div class="row">${!p.sortie?`<button type="button" class="p" data-a="sortie" data-v="${h(c)}">Utilisation ou élimination</button>`:''}<button type="button" data-a="modProduit" data-v="${h(c)}">Modifier la fiche</button><button type="button" data-a="xFiche" data-v="${h(c)}">Fiche en Excel</button></div>
+  <div class="row">${!p.sortie?`<button type="button" class="p" data-a="sortie" data-v="${h(c)}">Utilisation ou élimination</button>`:''}<button type="button" data-a="modProduit" data-v="${h(c)}">Modifier la fiche</button><button type="button" data-a="xFiche" data-v="${h(c)}">Fiche en Excel</button><button type="button" data-a="etiq" data-v="${h(c)}">Créer une étiquette produit</button></div>
   <table class="stack"><thead><tr><th>Date</th><th>Personne</th><th>Type</th><th class="nb">Initial</th><th class="nb">Utilisé</th><th class="nb">Final</th><th>Objets</th><th>Essai</th><th></th></tr></thead><tbody>${R.map(l=>`<tr><td>${jr(l.date)}</td><td>${h(l.nom)}</td><td>${{A:'Arrivée',U:'Utilisation',E:'Élimination'}[l.type]}</td><td class="nb">${nq(l.ini)}</td><td class="nb">${l.id?nf.format(l.qty):''}</td><td class="nb"><b>${nq(l.fin)}</b></td><td>${l.nbObj||''}</td><td>${h(l.essai)}</td><td>${l.id&&!l.essaiId?`<button type="button" class="r" data-a="annuler" data-v="${h(l.id)}">Annuler</button>`:''}</td></tr>`).join('')}</tbody></table>
   <table><tbody>${I.map(([a,b])=>`<tr><td class="mut">${a}</td><td>${h(b)}</td></tr>`).join('')}</tbody></table>${pied('',(admin()?`<button type="button" class="r" data-a="suppr" data-v="${h(c)}">Supprimer</button>`:''))}`}},
 codeNeuf:{html:a=>`<h2>Code pas encore enregistré</h2><p>Ce code n'est relié à aucun produit. Encode son nom pour l'utiliser à la place de <b>${h(a.prot)}</b>.</p>
@@ -726,9 +815,9 @@ modProduit:{maj(ev){if(ev?.target.id==='f-date')majElim()},html:c=>{const p=D.pr
     await modifier('produits',c,y=>({...y,...ch}));toast('Fiche modifiée')}},
 sortie:{html:c=>{const p=D.produits.get(c),r=reste(p);return `<h2>${h(p.nom)}, ${h(c)}</h2><p>Reste ${q(r,p.unite)}</p>
   <label>Type<select id="f-type"><option value="U">Utilisation</option><option value="E">Élimination du reste et sortie du stock</option></select></label>
-  <div class="g2">${ch('f-date','Date *',auj(),'type="date"')}${chQui('f-qui','Personne *',nom())}</div><div class="g2" id="util">${ch('f-q','Quantité ('+p.unite+') *','','inputmode="decimal"')}${ch('f-nb','Nombre d\'objets traités','','inputmode="numeric"')}${ch('f-es',"N° de l'essai")}</div>${pied('Enregistrer')}`},
+  <div class="g2">${ch('f-date','Date *',auj(),`type="date" max="${auj()}"`)}${chQui('f-qui','Personne *',nom())}</div><p class="mut">Pour une utilisation passée, change la date. Le numéro peut être celui d'un essai qui n'est pas dans l'application.</p><div class="g2" id="util">${ch('f-q','Quantité ('+p.unite+') *','','inputmode="decimal"')}${ch('f-nb','Nombre d\'objets traités','','inputmode="numeric"')}${ch('f-es',"N° de l'essai")}</div>${pied('Enregistrer')}`},
   maj(){$('util').hidden=val('f-type')==='E';$('util').style.display=val('f-type')==='E'?'none':''},
-  async ok(c,id){const t=val('f-type');oblig(val('f-date'),'Indique la date.');oblig(val('f-qui'),'Indique la personne.');
+  async ok(c,id){const t=val('f-type');oblig(val('f-date'),'Indique la date.');oblig(val('f-qui'),'Indique la personne.');{const b=pbDate(val('f-date'),D.produits.get(c));oblig(!b,b)}
     await verrou('stock',async()=>{const M=await frais('mouvements'),{id:_,...p}=D.produits.get(c);
       if(!M.has(id)){const r=registre(p,[...M.values()]).at(-1).fin,v=t==='E'?r:num(val('f-q'));oblig(t!=='E'||Number.isFinite(r),"Complète d'abord la quantité dans la fiche.");oblig(t==='E'||v>0,'Indique la quantité.');oblig(v<=r,`Il ne reste que ${q(r,p.unite)}.`);
         await ecrire('mouvements/'+id,{seq:Date.now(),type:t,date:val('f-date'),nom:val('f-qui'),essai:t==='U'?val('f-es'):'',lignes:[{code:c,qty:v,nbObj:t==='U'?num(val('f-nb'))||0:0}]})}
@@ -750,8 +839,9 @@ flacon:{html:a=>{const F=infoFlacon(a),p=D.produits.get(F.code),L=prods().filter
     oblig(p.unite===D.produits.get(F.code).unite,`${p.nom} est suivi en ${p.unite}, le flacon actuel en ${D.produits.get(F.code).unite}.`);
     if(b){oblig(nom(),"Ferme cette fenêtre et choisis d'abord ton nom en haut de l'écran.");const pr=num(val('f-pris')||'0');
       oblig(pr!=null,'Quantité à vérifier.');oblig(pr<=F.dispo,`Il ne reste que ${q(F.dispo,b.u)} dans le flacon actuel.`);oblig(pr<b.q,`Cette bouteille demande ${q(b.q,b.u)} : indique moins, ou coche-la simplement.`);
+      for(const y of[p,...(pr>0?[D.produits.get(F.code)]:[])]){const t=pbDate(datePrep(),y);oblig(!t,t)}
       const m=r3(b.q-pr);oblig(m<=dn,`${x.code} ne contient que ${q(dn,p.unite)}, il faut ${q(m,b.u)}. Choisis un autre flacon.`);
-      noter({e:a.e,pas:a.pas,c:a.c,o:b.n,b:b.b,nomP:F.nom,op:'+',q:b.q,u:b.u,code:x.code,parts:[...(pr>0?[{code:F.code,q:pr}]:[]),{code:x.code,q:m}],...(b.dil!=null?{dil:b.dil}:{}),nom:nom(),date:auj()})}
+      noter({e:a.e,pas:a.pas,c:a.c,o:b.n,b:b.b,nomP:F.nom,op:'+',q:b.q,u:b.u,code:x.code,parts:[...(pr>0?[{code:F.code,q:pr}]:[]),{code:x.code,q:m}],...(b.dil!=null?{dil:b.dil}:{}),nom:nom(),date:datePrep()})}
     S.prod=a.c;majEssai(y=>({...y,liens:{...y.liens,[a.pas]:{...(y.liens||{})[a.pas],[a.c]:x.code}}}),a.e);
     toast(`${F.nom} : suite avec ${x.code}${p.firme?', '+p.firme:''}`)}},
 annuler:{html:id=>{const m=D.mouvements.get(id);return `<h2>Annuler ce mouvement ?</h2><p>${jr(m.date)}, ${h(m.nom)}${m.essai?', essai '+h(m.essai):''}. Les quantités reviennent dans le stock. La trace de l'annulation est conservée dans la base.</p>${chQui('f-qui','Annulé par *',nom())}${pied('Annuler le mouvement')}`},
@@ -781,9 +871,20 @@ essaiEdit:{html:a=>{const e=a.e;return `<h2>${a.id?'Modifier le protocole':'Nouv
     const er=O.flatMap(o=>passages(o).map(p=>p.err&&`Objet ${o.n} : ${p.err}`)).filter(Boolean);oblig(!er.length,er[0]);
     const id=a.id||val('e-numero').toUpperCase().replace(/[^A-Z0-9-]+/g,'-'),x=a.id?{...D.essais.get(a.id)}:{};delete x.id;
     if(!a.id){const s=await attendre(db.doc('essais/'+id).get());oblig(!s.exists,`L'essai ${id} existe déjà.`)}
-    const N={numero:val('e-numero'),protocole:val('e-protocole'),lieu:val('e-lieu'),culture:val('e-culture'),firme:val('e-firme'),classe:val('e-classe'),objets:O,plan:e2(a)};
-    if(a.id){await finiE(id);await modifier('essais',id,y=>({...y,...N}))}else await ecrire('essais/'+id,{...x,...N});S.onglet='essais';S.essai=id;toast('Essai enregistré')}},
+    const xl=await deposer(a.e.xl),avx=D.essais.get(a.id)?.xl;
+    const N={...(xl?{xl}:{}),numero:val('e-numero'),protocole:val('e-protocole'),lieu:val('e-lieu'),culture:val('e-culture'),firme:val('e-firme'),classe:val('e-classe'),objets:O,plan:e2(a)};
+    if(a.id){await finiE(id);await modifier('essais',id,y=>({...y,...N}))}else await ecrire('essais/'+id,{...x,...N});if(avx&&xl&&avx.id!==xl.id)await purger(avx);S.xl=false;S.onglet='essais';S.essai=id;toast('Essai enregistré')}},
 choixSuppr:{html:()=>`<h2>Quel essai supprimer ?</h2><p>La suppression sert aux erreurs et aux tests. Pour un essai terminé, utilise plutôt « Archiver » : rien n'est perdu.</p>${essaisVus().map(e=>`<button type="button" class="carte" data-a="essaiSuppr" data-v="${h(e.id)}"><strong>${h(e.numero)}</strong>${h(e.protocole)}${e.lieu?', '+h(e.lieu):''}</button>`).join('')}${pied('')}`},
+xlOter:{html:id=>{const F=fichiersXl().filter(f=>!id||f.xl.id===id),an=[...new Set(F.map(f=>f.an))];if(!F.length)return `<h2>Fichiers Excel</h2><p>Aucun fichier Excel n'est gardé.</p>${pied('')}`;
+  return `<h2>${id?'Enlever ce fichier Excel ?':'Quels fichiers Excel enlever ?'}</h2><p>Seul le fichier d'origine est effacé. L'essai garde son protocole, son plan, ses doses et ses prélèvements. Le stock ne change pas.</p>
+  <p class="avis">L'effacement est définitif. Vérifie d'abord que tu as encore ces fichiers ailleurs, par exemple sur le SharePoint, ou dans une sauvegarde de l'application.</p>
+  ${id?'':`<div class="row"><button type="button" data-a="xlTous" data-v="">Tout cocher ou décocher</button>${an.length>1?an.map(a=>`<button type="button" data-a="xlTous" data-v="${a}">Cocher ${a}</button>`).join(''):''}</div>`}
+  ${F.map(f=>`<label class="carte fe"><input type="checkbox" data-fx="${h(f.xl.id)}" data-an="${f.an}"${id?' checked':''}><span><strong>${h(f.E.map(e=>e.numero).join(', '))}</strong>${h(f.xl.nom)}, ${poids(poidsXl(f.xl))}, ajouté le ${jr(f.xl.date)}</span></label>`).join('')}${pied('Enlever')}`},
+  async ok(){const C=[...document.querySelectorAll('#form [data-fx]:checked')].map(x=>x.dataset.fx);oblig(C.length,'Coche au moins un fichier.');let n=0;
+    for(const id of C){const f=fichiersXl().find(x=>x.xl.id===id);if(!f)continue;
+      for(const e of f.E){await finiE(e.id);await modifier('essais',e.id,y=>{if(y.xl?.id===id)delete y.xl;return y})}
+      await purger(f.xl);for(const k of[...XLV.keys()])if(k.startsWith(id+'/'))XLV.delete(k);n++}
+    toast(`${n} fichier${n>1?'s':''} Excel enlevé${n>1?'s':''}. Les essais sont intacts.`)}},
 cloture:{html:a=>{const e=D.essais.get(a.e),P=passage(e,a.pas),L=P.O.filter(x=>x.L),B=L.flatMap(x=>x.B||[]),sn=B.filter(b=>!b.num).length;
   return `<div class="fini"><span aria-hidden="true">✓</span><h2>Tous les produits sont dans les bouteilles</h2><p>${h(e.numero)}, ${h(nomStade(e,a.pas))}</p></div>
   <p class="gros"><b>${L.length}</b> objet${L.length>1?'s':''}, <b>${B.length}</b> bouteille${B.length>1?'s':''}, <b>${P.cols.length}</b> produit${P.cols.length>1?'s':''}</p>
@@ -816,7 +917,7 @@ essaiSuppr:{html:id=>{const e=D.essais.get(id),T=new Map();for(const m of mouv()
     if(rendre){file=file.filter(x=>x.e!==id);lsSet('file',file)}
     oblig(!envoi&&!file.some(x=>x.e===id),"Des prélèvements de cet essai sont encore en cours d'enregistrement. Réessaie dans quelques secondes.");
     if(rendre)await verrou('stock',async()=>{for(const[k,m]of await frais('mouvements'))if(m.essaiId===id){await attendre(db.doc('mouvements/'+k).delete());D.mouvements.delete(k)}});
-    await attendre(db.doc('essais/'+id).delete());D.essais.delete(id);S.essai=null;toast(`Essai ${e.numero} supprimé${rendre?', produits remis en stock':''}`)}},
+    await attendre(db.doc('essais/'+id).delete());D.essais.delete(id);S.essai=null;await purger(e.xl);toast(`Essai ${e.numero} supprimé${rendre?', produits remis en stock':''}`)}},
 feuilles:{html:L=>{const B=L.filter(x=>x.e),N=L.filter(x=>!x.e),lib=B.filter(x=>{const la=D.essais.get(idEssai(x.e.numero));return !la||ecarts(la,x.e).L.length});
   return `<h2>Quelles feuilles importer ?</h2><p>${B.length} feuille${B.length>1?'s':''} avec un protocole dans ce classeur. Coche une ou plusieurs feuilles.</p>${lib.length>2?'<div><button type="button" data-a="toutesF">Tout cocher ou décocher</button></div>':''}
   ${L.map((x,i)=>{if(!x.e)return '';const la=D.essais.get(idEssai(x.e.numero)),er=erreurEssai(x.e),df=la&&ecarts(la,x.e);
@@ -826,7 +927,9 @@ feuilles:{html:L=>{const B=L.filter(x=>x.e),N=L.filter(x=>!x.e),lib=B.filter(x=>
     if(C.length===1){const ign=C[0].ign,id=idEssai(C[0].e.numero),la=D.essais.get(id);return()=>ouvrir('essaiEdit',la?{id,ign,e:{...propre(la),...C[0].e}}:{ign,e:C[0].e})} // une seule : on la relit avant d'enregistrer
     for(const x of C){const er=erreurEssai(x.e);oblig(!er,`Feuille « ${x.nom} » : ${er}. Décoche-la et importe-la seule pour la corriger.`)}
     const I=C.map(x=>idEssai(x.e.numero)),d=I.find((x,i)=>I.indexOf(x)!==i);oblig(!d,`Deux feuilles portent le n° ${d}.`);
-    const M=await frais('essais');let maj=0;for(const[i,x]of C.entries()){const a=M.get(I[i]);if(a){maj++;await modifier('essais',a.id,y=>({...y,...x.e}))}else await ecrire('essais/'+I[i],{...x.e,classe:classeNeuf()})}
+    const xo=await deposer(C[0].e.xl),avx=[];for(const x of C)if(!xo)delete x.e.xl;
+    const M=await frais('essais');let maj=0;for(const[i,x]of C.entries()){const a=M.get(I[i]);if(a){maj++;if(xo&&a.xl&&a.xl.id!==xo.id)avx.push(a.xl);await modifier('essais',a.id,y=>({...y,...x.e}))}else await ecrire('essais/'+I[i],{...x.e,classe:classeNeuf()})}
+    for(const v of avx)await purger(v);
     S.onglet='essais';S.essai=null;toast([C.length-maj?`${C.length-maj} essai${C.length-maj>1?'s':''} importé${C.length-maj>1?'s':''}`:'',maj?`${maj} mis à jour`:''].filter(Boolean).join(', '))}},
 fiches:{html:L=>`<h2>Fiches trouvées</h2><p>Vérifie l'unité, surtout pour les solides.</p><table class="stack"><thead><tr><th>Produit</th><th>Code</th><th>Reçu</th><th>Unité</th><th>Mouvements</th></tr></thead><tbody>${L.map((f,i)=>f.err?`<tr><td>${h(f.nom)}</td><td class="al" colspan="4">${h(f.err)}, ignoré</td></tr>`:`<tr><td>${h(f.p.nom)}</td><td>${h(f.p.code)}</td><td>${jr(f.p.date)}, ${nf.format(f.p.vol)}</td><td>${D.produits.has(f.p.code)?'<span class="mut">déjà présent, ignoré</span>':`<select id="u-${i}" aria-label="Unité de ${h(f.p.nom)}"><option ${f.p.unite==='ml'?'selected':''}>ml</option><option ${f.p.unite==='g'?'selected':''}>g</option></select>`}</td><td>${f.mv.length}</td></tr>`).join('')}</tbody></table>${pied('Importer')}`,
   async ok(L){let n=0;for(const[i,f]of L.entries()){if(f.err||!$('u-'+i))continue;
@@ -874,23 +977,24 @@ function infoFlacon(a){
   for(const x of P.O)if(!x.L?.err)for(const i of x.L?.items||[])if(i.c===a.c&&!i.on&&!i.pb)B.push({k:x.o.n+'/'+i.i,n:x.o.n,b:i.b,num:x.B?.[i.b]?.num||'',q:i.q,u:i.u,dil:i.dil});
   return{nom:c.nom,code:c.code,dispo:P.dispo(c.code),B};
 }
-let retour=null;
+let retour=null,retEtq=false;
 function ouvrir(nomD,arg,vals,id){
+  retEtq=nomD==='modProduit'&&dlg?.nom==='etiq'||nomD==='planche';
   if(dlg?.nom==='fiche'&&nomD!=='fiche')retour=dlg.arg;else if(!dlg)retour=null;
   dlg={nom:nomD,arg,id:id||'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)};
   $('form').innerHTML=DLG[nomD].html(arg);
   if(vals)for(const[k,v]of Object.entries(vals)){const x=$(k);if(x)x.type==='checkbox'?x.checked=v:x.value=v}
   DLG[nomD].maj?.();etiq();if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0;
 }
-function fermer(){const r=retour,f=dlg?.nom;retour=null;dlg=null;if(r&&f!=='fiche'&&f!=='suppr'&&D.produits.has(r)){ouvrir('fiche',r);return}$('dlg').close();render()}
+function fermer(){if(retEtq){ouvrir('etiq','');return}const r=retour,f=dlg?.nom;retour=null;dlg=null;if(r&&f!=='fiche'&&f!=='suppr'&&D.produits.has(r)){ouvrir('fiche',r);return}$('dlg').close();render()}
 $('dlg').addEventListener('cancel',e=>{e.preventDefault();if(!occ)fermer()});
 $('form').addEventListener('input',e=>{if(e.target.dataset.qui){const n=$(e.target.id+'-n');n.hidden=e.target.value!=='+';if(!n.hidden)n.focus()}});
 $('form').addEventListener('input',e=>DLG[dlg?.nom]?.maj?.(e));
 let occ=false;
-$('form').addEventListener('submit',async ev=>{ev.preventDefault();const d=dlg;if(!d||!DLG[d.nom].ok||occ)return;occ=true;
+$('form').addEventListener('submit',async ev=>{ev.preventDefault();if(lecture()){pasEcrire();return}const d=dlg;if(!d||!DLG[d.nom].ok||occ)return;occ=true;
   const b=$('form').querySelector('[type=submit]'),t=b.textContent;b.disabled=true;b.textContent='Enregistrement…';$('ferr').textContent='';
   const nv=[...$('form').querySelectorAll('[data-qui]')].filter(x=>x.value==='+').map(x=>val(x.id)).filter(n=>n&&!noms().includes(n));
-  try{const z=await DLG[d.nom].ok(d.arg,d.id);for(const n of nv)await ecrire(idPers(n),{nom:n});occ=false;z?z():fermer()}catch(e){occ=false;b.disabled=false;b.textContent=t;$('ferr').textContent=errTxt(e);if(!e?.msg&&!e?.code)console.error(e)}});
+  try{const z=await DLG[d.nom].ok(d.arg,d.id);for(const n of nv)await ecrire(idPers(n),{nom:n});occ=false;z?z():fermer()}catch(e){occ=false;b.disabled=false;b.textContent=t;$('ferr').textContent=errTxt(e);$('ferr').scrollIntoView({block:'center'});if(!e?.msg&&!e?.code)console.error(e)}});
 
 /* ---------- Excel ---------- */
 const scripts={};
@@ -900,25 +1004,75 @@ async function exporter(f,fn){
     toast('Préparation du fichier Excel…');await charge(window.CIPF?'exceljs.min.js':'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
     await dl.save({filename:f,data:await fn()});toast('Fichier Excel prêt')}
   catch(e){toast(e?.code==='declined'?'Téléchargement annulé':e?.msg||"Le fichier n'a pas pu être enregistré. Réessaie depuis un navigateur.");if(!e?.code&&!e?.msg)console.error(e)}}
+/* ---------- fichier Excel d'origine d'un essai ---------- */
+// Gardé à part, en morceaux (fichiers/<id>-0, -1…), et lu seulement quand on ouvre l'onglet : l'ouverture de l'application reste rapide.
+// L'essai retient e.xl = {id,n,nom,feuille,date} ; plusieurs essais d'un même classeur partagent le même fichier.
+const MORCEAU=180000,MAXF=4e6;let fich=null;
+function enBase(u){let t='';for(let i=0;i<u.length;i+=8190)t+=btoa(String.fromCharCode(...u.subarray(i,i+8190)));return t} // 8190 : multiple de 3, les morceaux se recollent
+const deBase=t=>Uint8Array.from(atob(t),x=>x.charCodeAt(0));
+function prendreFich(f,buf){const u=new Uint8Array(buf);if(u.length>MAXF){fich=null;return}
+  let a=0x811c9dc5,b=5381;for(const x of u){a=Math.imul(a^x,0x01000193)>>>0;b=(Math.imul(b,33)+x)>>>0}
+  const t=enBase(u);fich={o:u.length,id:'f'+a.toString(36)+b.toString(36)+u.length.toString(36),nom:f.name,t,n:Math.ceil(t.length/MORCEAU)}}
+const refXl=feuille=>fich?{id:fich.id,n:fich.n,o:fich.o,nom:fich.nom,feuille,date:auj()}:undefined;
+// range le fichier dans la base ; l'essai s'enregistre même si ce n'est pas possible
+async function deposer(xl){if(!xl)return null;
+  try{if(fich?.id!==xl.id)return(await attendre(db.doc(`fichiers/${xl.id}-0`).get())).exists?xl:null;
+    for(let i=0;i<fich.n&&!fich.ok;i++)await attendre(db.doc(`fichiers/${fich.id}-${i}`).set({nom:fich.nom,t:fich.t.slice(i*MORCEAU,(i+1)*MORCEAU)}),60000);fich.ok=true;return xl}
+  catch(e){setTimeout(()=>toast("La feuille Excel n'a pas pu être gardée. "+errTxt(e)),600);return null}}
+async function lireFich(xl){const T=await Promise.all(Array.from({length:xl.n},(_,i)=>attendre(db.doc(`fichiers/${xl.id}-${i}`).get(),60000)));
+  if(T.some(x=>!x.exists))throw{msg:"Le fichier n'est plus dans la base."};return deBase(T.map(x=>x.data().t).join(''))}
+// plus aucun essai ne s'en sert : on l'enlève
+async function purger(xl){if(!xl||[...D.essais.values()].some(e=>e.xl?.id===xl.id))return;try{for(let i=0;i<xl.n;i++)await attendre(db.doc(`fichiers/${xl.id}-${i}`).delete())}catch{}}
+// fichiers gardés, avec les essais qui s'en servent ; le plus ancien d'abord
+const fichiersXl=()=>{const M=new Map();for(const e of D.essais.values())if(e.xl){const f=M.get(e.xl.id)||{xl:e.xl,E:[]};f.E.push(e);M.set(e.xl.id,f)}
+  return[...M.values()].map(f=>({...f,E:f.E.sort((a,b)=>ordre(a.numero,b.numero)),an:f.E.map(anEssai).sort().at(-1)})).sort((a,b)=>a.an.localeCompare(b.an)||ordre(a.E[0].numero,b.E[0].numero))};
+const poids=o=>o>=1e6?nf.format(Math.round(o/1e5)/10)+' Mo':Math.max(1,Math.round(o/1000))+' Ko',poidsXl=x=>x.o||x.n*135000;
+const XLV=new Map(),cleXl=x=>x.id+'/'+x.feuille;
+function vueXl(e){const x=e.xl;
+  const ferme='<div class="row" style="margin-bottom:12px"><button class="ret" data-a="xlFin">Fermer la feuille Excel</button></div>';
+  if(!x)return ferme+`<div class="vide"><h2>Pas encore de feuille Excel pour cet essai</h2><p>Il a été encodé à la main, ou importé avant que l'application garde le fichier. Choisis son fichier Excel : il s'affichera ici, sans rien changer à l'essai.</p><button class="p" data-a="import" data-v="joindre">Ajouter le fichier Excel</button></div>`;
+  const k=cleXl(x),v=XLV.get(k);if(!v){XLV.set(k,{att:1});feuilleHtml(x).then(t=>XLV.set(k,{t}),z=>{XLV.set(k,{err:errTxt(z)});if(!z?.msg&&!z?.code)console.error(z)}).then(render)}
+  return ferme+`<section><div class="row sp"><div><h2>${h(x.feuille)}</h2><p class="mut">Fichier « ${h(x.nom)} », ajouté le ${jr(x.date)}. Ce qui a été modifié ensuite dans l'application n'y figure pas.</p></div><div class="row">${admin()?`<button class="r" data-a="xlOter" data-v="${h(x.id)}">Enlever le fichier</button>`:''}<button data-a="import" data-v="joindre">Remplacer le fichier</button><button class="p" data-a="xOrig">Télécharger l'Excel</button></div></div>
+  ${v?.t?`<div class="xlv" tabindex="0" role="region" aria-label="Feuille Excel">${v.t}</div>`:v?.err?`<p class="al">${h(v.err)}</p><button data-a="xlRe">Réessayer</button>`:'<p>Ouverture de la feuille…</p>'}</section>`}
+async function feuilleHtml(x){
+  const u=await lireFich(x);if(!/\.xls$/i.test(x.nom)){await charge(window.CIPF?'exceljs.min.js':'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
+    try{return await EXCEL.enHtml(u,x.feuille)}catch(e){console.warn(e)}}
+  // ancien format .xls : le contenu, sans la mise en forme
+  await charge(window.CIPF?'xlsx.full.min.js':'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+  const w=XLSX.read(u,{type:'array'}),f=w.Sheets[x.feuille]||w.Sheets[w.SheetNames[0]],R=XLSX.utils.sheet_to_json(f,{header:1,raw:false,defval:''}).slice(0,500),n=Math.min(60,Math.max(0,...R.map(r=>r.length)));
+  return `<table class="simple">${R.map(r=>`<tr>${Array.from({length:n},(_,i)=>`<td>${h(r[i]??'')}</td>`).join('')}</tr>`).join('')}</table>`}
+// Fichier ajouté après coup : pour l'essai ouvert, et pour les autres essais du même classeur qui n'en ont pas
+async function joindre(L){const e=essai();if(!e)return;const N=L.map(x=>({nom:x.nom,id:idEssai(x.e?.numero||'')})),mien=N.find(x=>x.id===e.id)||N.find(x=>idEssai(x.nom).includes(e.id));
+  if(!mien&&N.length>1)throw{msg:`Je ne trouve pas l'essai ${e.numero} dans ce classeur.`};
+  if(!mien&&N[0].id&&N[0].id!==e.id)throw{msg:`Ce fichier est celui de l'essai ${L[0].e.numero}, pas de ${e.numero}.`};
+  if(!fich)throw{msg:'Ce fichier dépasse 4 Mo : il est trop lourd pour être gardé.'};
+  const C=new Map([[e.id,(mien||N[0]).nom]]);for(const x of N)if(x.id&&D.essais.has(x.id)&&!D.essais.get(x.id).xl&&!C.has(x.id))C.set(x.id,x.nom);
+  toast('Enregistrement du fichier…');if(!await deposer(refXl('')))return;const vieux=e.xl;
+  for(const[id,f]of C){await finiE(id);await modifier('essais',id,y=>({...y,xl:refXl(f)}))}
+  if(vieux&&vieux.id!==fich.id)await purger(vieux);render();toast(C.size>1?`Feuille Excel ajoutée à ${C.size} essais de ce classeur`:'Feuille Excel ajoutée')}
 let modeImp='';
 $('fichier').addEventListener('change',async()=>{const f=$('fichier').files[0];$('fichier').value='';if(!f)return;
   try{toast('Lecture du fichier…');await charge(window.CIPF?'xlsx.full.min.js':'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
-    const w=XLSX.read(await f.arrayBuffer(),{type:'array'}),F=w.SheetNames.map(n=>{const s=w.Sheets[n];if(!s['!ref'])return[];const r=XLSX.utils.decode_range(s['!ref']);r.s={r:0,c:0};r.e.c=Math.min(r.e.c,60);r.e.r=Math.min(r.e.r,400);return XLSX.utils.sheet_to_json(s,{header:1,raw:true,range:r})});
-    if(modeImp==='essai'){const L=F.map((f,i)=>{const e=CALC.lireEssai(f),nom=w.SheetNames[i];if(e&&!e.numero)e.numero=(nom.match(/[A-Z]{1,3}-\d{2}-\d+/i)||[''])[0].toUpperCase();const ign=e?.ign||[];if(e)delete e.ign;return{nom,ign,e:e?.objets.length?e:null}}).sort((a,b)=>!a.e-!b.e||(a.e?ordre(a.e.numero,b.e.numero):0)),B=L.filter(x=>x.e),e=B[0]?.e;if(!e)throw{msg:"Je ne trouve pas de colonnes « Traitement » et « Dose » dans ce fichier, avec des objets numérotés 1, 2, 3… devant les traitements."};$('toast').textContent='';if(L.length>1||D.essais.has(idEssai(e.numero)))ouvrir('feuilles',L);else ouvrir('essaiEdit',{e,ign:B[0].ign})}
+    const buf=await f.arrayBuffer();prendreFich(f,buf);const w=XLSX.read(buf,{type:'array'}),F=w.SheetNames.map(n=>{const s=w.Sheets[n];if(!s['!ref'])return[];const r=XLSX.utils.decode_range(s['!ref']);r.s={r:0,c:0};r.e.c=Math.min(r.e.c,60);r.e.r=Math.min(r.e.r,400);return XLSX.utils.sheet_to_json(s,{header:1,raw:true,range:r})});
+    if(modeImp!=='fiches'){const L=F.map((f,i)=>{const e=CALC.lireEssai(f),nom=w.SheetNames[i];if(e&&!e.numero)e.numero=(nom.match(/[A-Z]{1,3}-\d{2}-\d+/i)||[''])[0].toUpperCase();const ign=e?.ign||[];if(e){delete e.ign;if(modeImp==='essai')e.xl=refXl(nom)}return{nom,ign,e:e?.objets.length?e:null}}).sort((a,b)=>!a.e-!b.e||(a.e?ordre(a.e.numero,b.e.numero):0)),B=L.filter(x=>x.e),e=B[0]?.e;if(modeImp==='joindre'){await joindre(L);return}if(!e)throw{msg:"Je ne trouve pas de colonnes « Traitement » et « Dose » dans ce fichier, avec des objets numérotés 1, 2, 3… devant les traitements."};$('toast').textContent='';if(L.length>1||D.essais.has(idEssai(e.numero)))ouvrir('feuilles',L);else ouvrir('essaiEdit',{e,ign:B[0].ign})}
     else{const L=F.map(CALC.lireFiche).filter(Boolean);if(!L.length)throw{msg:'Aucune fiche CIPF/EN003 dans ce fichier.'};$('toast').textContent='';ouvrir('fiches',L)}
   }catch(e){toast(e?.msg||"Ce fichier n'a pas pu être lu.")}});
 
 /* ---------- actions ---------- */
 const A={
   onglet:v=>{if(v==='essais'){if(v===S.onglet)S.essai=null;if(!S.essai)S.cl=S.arc=null}S.onglet=v;render();scrollTo(0,0)},
-  ouvrir:v=>{S.lt=undefined;S.essai=v;S.pas=null;S.obj=S.prod=null;S.bOuv=S.pOuv=undefined;render();scrollTo(0,0)},retour:()=>{S.cl=classeDe(essai());S.essai=null;render();scrollTo(0,0)},
+  ouvrir:v=>{S.xl=false;S.lt=undefined;S.essai=v;S.pas=null;S.obj=S.prod=null;S.bOuv=S.pOuv=undefined;render();scrollTo(0,0)},retour:()=>{S.cl=classeDe(essai());S.essai=null;render();scrollTo(0,0)},
   arc:v=>{S.arc=v||null;S.cl=null;render();scrollTo(0,0)},
   // depuis la vignette (v = l'essai) on reste sur la liste ; depuis l'essai, on y revient
   archiver:v=>{const e=v?D.essais.get(v):essai();if(!e)return;majEssai(y=>({...y,archive:true}),e.id);if(!v){S.cl=classeDe(e);S.essai=S.arc=null;scrollTo(0,0)}render();toast(`Essai ${e.numero} rangé dans les archives ${anEssai(e)}`)},
   desarchiver:v=>{const e=v?D.essais.get(v):essai();if(!e)return;majEssai(y=>({...y,archive:false}),e.id);render();toast(`Essai ${e.numero} remis dans les essais en cours`)},
   classe:v=>{S.cl=v;render();scrollTo(0,0)},types:()=>{S.cl=null;S.essai=null;render();scrollTo(0,0)},
+  xlOter:v=>ouvrir('xlOter',v||''),xlTous:v=>{const X=[...document.querySelectorAll('#form [data-fx]')].filter(x=>!v||x.dataset.an===v),t=!X.every(x=>x.checked);for(const x of X)x.checked=t},
+  xl:()=>{S.xl=true;render()},xlFin:()=>{S.xl=false;render();scrollTo(0,0)},xlRe:()=>{XLV.delete(cleXl(essai().xl));render()},
+  xOrig:async()=>{const x=essai().xl;try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};toast('Préparation du fichier…');await dl.save({filename:x.nom,data:(await lireFich(x)).buffer});toast('Fichier Excel prêt')}catch(e){toast(e?.code==='declined'?'Téléchargement annulé':errTxt(e))}},
+  dAuj:()=>{S.dat=null;render()},
   lt:v=>{S.lt=v==='total'?v:+v;render()},
-  pas:v=>{S.lt=undefined;S.pas=+v;S.prod=null;S.bOuv=S.pOuv=undefined;render()},obj:v=>{S.obj=S.obj===+v?null:+v;render()},
+  pas:v=>{S.xl=false;S.lt=undefined;S.pas=+v;S.prod=null;S.bOuv=S.pOuv=undefined;render()},obj:v=>{S.obj=S.obj===+v?null:+v;render()},
   plier:v=>{const b=document.querySelector(`[data-a=plier][data-v=${v}]`);S[v]=b.getAttribute('aria-expanded')!=='true';render()},
   cloturer:()=>ouvrir('cloture',{e:S.essai,pas:S.pas}),rouvrir:()=>ouvrir('rouvrir',{e:S.essai,pas:S.pas}),
   tic:v=>{if(clos(essai(),S.pas)){toast('Préparation clôturée. Touche « Rouvrir » en haut de la page pour corriger.');return}
@@ -929,8 +1083,9 @@ const A={
     if(it.on)noter({...x,op:'-'});
     else if(it.pb)toast(it.pb==='Régler la bouillie'?"Règle d'abord la bouillie.":it.pb==='Régler la prédilution'?`Indique d'abord la masse et le volume de la prédilution de ${it.p}.`:it.pb==='Produit à choisir'?`Relie d'abord ${it.p} à un produit du stock.`:it.pb);
     else if(!nom()){toast("Choisis d'abord ton nom en haut de l'écran : il est noté dans la fiche de stockage.");render();$('qui').focus();return}
+    else if(pbDate(datePrep(),D.produits.get(it.code)))toast(pbDate(datePrep(),D.produits.get(it.code)));
     else if(P.dispo(it.code)<it.q){render();ouvrir('flacon',{e:e.id,pas:S.pas,c:it.c,k:v,pris:P.dispo(it.code)});return}
-    else noter({...x,op:'+',q:it.q,u:it.u,code:it.code,...(it.dil!=null?{dil:it.dil}:{}),nom:nom(),date:auj()});
+    else noter({...x,op:'+',q:it.q,u:it.u,code:it.code,...(it.dil!=null?{dil:it.dil}:{}),nom:nom(),date:datePrep()});
     // le bidon commencé reste choisi, même si un autre arrive entre-temps
     if(!it.on&&!it.pb&&nom()&&((e.liens||{})[S.pas]||{})[it.c]!==it.code){const pas=S.pas;majEssai(y=>({...y,liens:{...y.liens,[pas]:{...(y.liens||{})[pas],[it.c]:it.code}}}))}
     render()},
@@ -945,7 +1100,6 @@ const A={
   commande:()=>ouvrir('commande'),fcmd:v=>{S.cmd=v;render()},cmdEdit:v=>ouvrir('cmdEdit',v),cmdSuppr:v=>ouvrir('cmdSuppr',v),
   recep:v=>{const c=D.commandes.get(v),k=c.vol>=1000?1000:1;ouvrir('reception',{cmd:v,nom:c.nom,firme:c.firme,vol:String(c.vol/k).replace('.',','),un:c.unite==='ml'?(k>1?'l':'ml'):(k>1?'kg':'g'),nb:c.nb,rang:recus(c).length+1})},
   plusC:()=>{$('lc').insertAdjacentHTML('beforeend',ligneC());$('lc').lastElementChild.querySelector('input').focus()},moinsC:(v,b)=>{if($('lc').children.length>1)b.closest('.lc').remove()},
-  reserve:()=>ouvrir('reception',{anc:true}),
   annuler:v=>ouvrir('annuler',v),reception:()=>ouvrir('reception'),fiche:v=>ouvrir('fiche',v),modProduit:v=>ouvrir('modProduit',v),sortie:v=>ouvrir('sortie',v),suppr:v=>ouvrir('suppr',v),
   essaiNeuf:()=>ouvrir('essaiEdit',{e:{objets:[{n:1,t:'Témoin non traité'},{n:2}],plan:[]}}),essaiEdit:()=>ouvrir('essaiEdit',{id:S.essai,e:propre(essai())}),
   plusO:()=>{const n=Math.max(0,...[...$('lo').children].map(r=>+r.querySelector('input').value||0))+1;$('lo').insertAdjacentHTML('beforeend',ligneO({n}))},
@@ -965,15 +1119,24 @@ const A={
     return EXCEL.notification({...lsGet('notifiant',{}),date:auj()},notif(S.ann).L.map(t=>({essai:t.e.numero,type:t.p.nature,nom:t.p.nom,matiere:t.p.matiere,culture:t.culture,debut:t.debut,iu:t.p.agreation,lieu:t.e.lieu,q:Math.round(t.q*100)/1e5,u:t.p.unite==='ml'?'l':'kg',nb:t.nb||''})))}),
   sauver:async()=>{try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
       oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');oblig(!file.length,'Des prélèvements ne sont pas encore enregistrés. Réessaie dans un instant.');
-      const T=Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]));
+      toast('Préparation de la sauvegarde…');const T=Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]));
+      T.fichiers=Object.fromEntries((await attendre(db.collection('fichiers').get(),120000)).docs.map(x=>[x.id,x.data()]));
       await dl.save({filename:`CIPF_sauvegarde_${auj()}.json`,data:JSON.stringify({application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
       lsSet('sauve',auj());toast(`Sauvegarde faite : ${D.produits.size} produits, ${D.essais.size} essais, ${D.mouvements.size} mouvements`)}
     catch(e){const m=e?.code==='declined'?'Téléchargement annulé':errTxt(e);if($('ferr'))$('ferr').textContent=m;toast(m)}},
   imprimer:()=>imprimer(),
-  xClasseur:()=>exporter(`CIPF_EN003_Classeur_stockage_${auj()}.xlsx`,()=>EXCEL.classeur(prods().reverse().map(p=>({p,reg:reg(p)})))),
+  etiq:v=>ouvrir('etiq',v||''),etqN:v=>{ETQ.P={};lsSet('planche',ETIQ.PL[v]?+v:v);$('etqB').innerHTML=btPl();majEtq()},planche:v=>ouvrir('planche',v||''),plSup:async(v,b)=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Confirmer la suppression';return}try{await ecrirePl(L=>L.filter(x=>x.id!==v));toast('Feuille supprimée');ouvrir('etiq','')}catch(e){toast(errTxt(e))}},etqP:v=>{if(ETQ.P[v])delete ETQ.P[v];else if(ETQ.c)ETQ.P[v]=ETQ.c;else{toast("Choisis d'abord le produit.");$('e-prod').focus();return}majEtq();document.querySelector(`[data-a=etqP][data-v="${v}"]`)?.focus()},
+  etqT:()=>{const U=useEtq();for(let i=0;i<nbEtq();i++)if(!ETQ.P[i]&&!U[i])ETQ.P[i]=ETQ.c;majEtq()},etqV:()=>{ETQ.P={};poserUse({});majEtq()},
+  xClasseur:()=>exporter(`CIPF_EN003_Classeur_stockage_${anClas()}.xlsx`,()=>EXCEL.classeur(prods().filter(p=>anCode(p)===anClas()).reverse().map(p=>({p,reg:reg(p)})))),
   xFiche:v=>{const p=D.produits.get(v);exporter(`CIPF_EN003_${p.code}.xlsx`,()=>EXCEL.classeur([{p,reg:reg(p)}]))}
 };
-document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;appui=false;A[b.dataset.a]?.(b.dataset.v,b)});
+// Version de l'équipe ouverte sans connexion : on consulte, on n'écrit rien
+const VUE=new Set('xlFin onglet ouvrir retour arc classe types xl xlRe xOrig lt pas obj plier prod voirTab suiv fiche fermer tri annee fcmd per anp ans ord lpv lpa ann ouvrir2 versEssai xCahier xPrep xPer xProduits xNotif imprimer xClasseur xFiche'.split(' '));
+const pasEcrire=()=>toast('Hors connexion : consultation seulement.');
+document.addEventListener('change',e=>{if(!lecture())return;const t=e.target;if($('main').contains(t)&&t.id!=='aller'&&!/^cherl?$/.test(t.id)||t.id==='qui'&&t.value==='+'){e.stopImmediatePropagation();if(t.id==='qui')t.value=lsGet('qui','');pasEcrire()}},true);
+const geler=()=>{if(lecture())for(const x of $('main').querySelectorAll('input,select'))if(x.id!=='aller'&&!/^cherl?$/.test(x.id))x.disabled=true};
+new MutationObserver(geler).observe($('main'),{childList:true,subtree:true});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;appui=false;if(lecture()&&!VUE.has(b.dataset.a)){pasEcrire();return}A[b.dataset.a]?.(b.dataset.v,b)});
 document.addEventListener('input',e=>{if(e.target.id==='cher'){S.cher=e.target.value;$('lst').innerHTML=lignesStock();etiq()}if(e.target.id==='cherl'){S.chl=e.target.value;$('lpb').innerHTML=lignesLp()}});
 $('qui').addEventListener('change',()=>{if($('qui').value==='+'){$('qui').value=lsGet('qui','');ouvrir('personne')}else if($('qui').value==='@'){$('qui').value=lsGet('qui','');window.CIPF?window.CIPF.menu():ouvrir('sauvegarde')}else lsSet('qui',$('qui').value)});
 // date de sortie modifiée directement dans le cahier : enregistrée en quittant la case
@@ -985,7 +1148,7 @@ $('main').addEventListener('focusout',e=>{const c=e.target.dataset?.sortie;if(!c
 // Réglages, bouteilles, produits choisis : affichés tout de suite, puis ajoutés à l'essai relu dans la base.
 // Une autre tablette peut remplir le même essai en même temps ; sans réseau, on réessaie tant que la page est ouverte.
 const attE=new Map(),occE=new Set();
-function majEssai(ch,id=S.essai){D.essais.set(id,ch({...D.essais.get(id)}));attE.set(id,[...(attE.get(id)||[]),ch]);enRoute.set(id,1);attente=true;if(!occE.has(id))viderE(id)}
+function majEssai(ch,id=S.essai){if(lecture())return;D.essais.set(id,ch({...D.essais.get(id)}));attE.set(id,[...(attE.get(id)||[]),ch]);enRoute.set(id,1);attente=true;if(!occE.has(id))viderE(id)}
 async function viderE(id){
   occE.add(id);await new Promise(r=>setTimeout(r,0));const jouer=(L,y)=>L.reduce((a,f)=>f({...a}),y);
   for(let essais=0;attE.get(id)?.length;){const lot=attE.get(id),n=lot.length;
@@ -1008,6 +1171,7 @@ $('main').addEventListener('change',e=>{const t=e.target,pas=S.pas;
   if(t.dataset.lp){changerLp(t);return}
   if(t.id==='aller'){const v=t.value;t.blur();A.ouvrir(v);return}
   if(t.dataset.essai){const k=t.dataset.essai,v=t.value.trim();majEssai(x=>({...x,[k]:v}),t.dataset.v);t.classList.toggle('manq',!v);attente=true;return}
+  if(t.dataset.dprep){const v=t.value;if(v&&v<'2000')return;t.blur();if(v>auj())toast("Cette date n'est pas encore passée.");else S.dat=v&&v!==auj()?{k:S.essai+'/'+S.pas,d:v}:null;render();return}
   if(t.dataset.classe){const v=t.value;t.blur();majEssai(x=>({...x,classe:v}),t.dataset.classe);render();return}
   if(t.dataset.firme){S.pOuv=true;majEssai(x=>({...x,firme:t.value.trim()}));return}
   if(t.dataset.bout){attente=true;const v=t.value.trim();
@@ -1044,7 +1208,7 @@ async function start(d){
   const cols=Object.keys(D),lent=setTimeout(()=>etat('Les données ne répondent pas encore. Vérifie la connexion.'),10000);
   const cache=new Set();
   for(const c of cols)db.collection(c).onSnapshot(s=>{
-    const garde=c==='essais'?[...enRoute.keys()].map(k=>D[c].get(k)).filter(Boolean):[];D[c].clear();for(const x of s.docs)D[c].set(x.id,{...x.data(),id:x.id});for(const e of garde)if(D[c].has(e.id))D[c].set(e.id,e);
+    const garde=c==='essais'?[...enRoute.keys()].map(k=>D[c].get(k)).filter(Boolean):[];D[c].clear();for(const x of s.docs){const d=x.data();if(!d||c==='produits'&&!d.code||c==='essais'&&!d.numero)continue;D[c].set(x.id,{...d,id:x.id})} // une ligne incomplète ne bloque pas l'affichagefor(const e of garde)if(D[c].has(e.id))D[c].set(e.id,e);
     s.metadata.fromCache?cache.add(c):cache.delete(c);if(!s.metadata.fromCache)pret[c]=1;
     if(cols.every(k=>pret[k])){clearTimeout(lent);etat(cache.size?'Hors connexion : les données affichées peuvent être anciennes.':'')}
     if(reprise&&cols.every(k=>pret[k])){const r=reprise;reprise=null;try{ouvrir(r.nom,r.arg,r.vals,r.id)}catch{}}

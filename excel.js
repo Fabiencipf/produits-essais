@@ -117,7 +117,35 @@ async function notification(n,L){
       ws.getRow(r).height=Math.max(1,li(l.essai,19),li(l.type,12),li(l.nom,10),li(l.matiere,30),li(l.culture,19),li(l.iu,10),li(l.lieu,28))*13+3})});
   return wb.xlsx.writeBuffer();
 }
-return{notification,
+// Feuille d'un classeur importé, affichée comme dans Excel : couleurs, bordures, cellules fusionnées
+async function enHtml(octets,nom){
+  const wb=new ExcelJS.Workbook();await wb.xlsx.load(octets);const ws=wb.getWorksheet(nom)||wb.worksheets[0];
+  const ech=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+  const TH=(()=>{const x=Object.values(wb.model.themes||{})[0]||'',g=n=>(x.match(new RegExp('<a:'+n+'>\\s*<a:\\w+[^>]*?(?:lastClr|val)="([0-9A-Fa-f]{6})"'))||[])[1],D=['FFFFFF','000000','EEECE1','1F497D','4F81BD','C0504D','9BBB59','8064A2','4BACC6','F79646'];
+    return['lt1','dk1','lt2','dk2','accent1','accent2','accent3','accent4','accent5','accent6'].map((n,i)=>g(n)||D[i])})();
+  const IDX=['000000','FFFFFF','FF0000','00FF00','0000FF','FFFF00','FF00FF','00FFFF'];const IDX2='800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333'.split(' ');
+  const coul=c=>{if(!c)return'';let x=c.argb?String(c.argb).slice(-6):c.theme!=null?TH[c.theme]:c.indexed!=null?(c.indexed<16?IDX[c.indexed%8]:IDX2[c.indexed-16]):'';if(!/^[0-9a-f]{6}$/i.test(x||''))return'';
+    const t=c.tint||0;if(t)x=[0,2,4].map(i=>{const v=parseInt(x.slice(i,i+2),16);return Math.round(t<0?v*(1+t):v+(255-v)*t).toString(16).padStart(2,'0')}).join('');return'#'+x};
+  const nb=(v,f)=>{const d=(String(f||'').split(';')[0].match(/0[.,](0+)/)||[])[1];if(/%/.test(f||''))return(v*100).toLocaleString('fr-BE',{minimumFractionDigits:d?.length||0,maximumFractionDigits:d?.length||0})+' %';
+    return d?v.toLocaleString('fr-BE',{minimumFractionDigits:d.length,maximumFractionDigits:d.length}):String(+v.toPrecision(10)).replace('.',',')};
+  const val=c=>{let v=c.value;if(v&&typeof v==='object'&&!(v instanceof Date)){if(v.richText)return v.richText.map(r=>{const t=ech(r.text),k=coul(r.font?.color);return`<span style="${r.font?.bold?'font-weight:700;':''}${r.font?.italic?'font-style:italic;':''}${k?'color:'+k:''}">${t}</span>`}).join('');
+      if('result'in v||'formula'in v||'sharedFormula'in v)v=v.result;else if('text'in v)v=typeof v.text==='object'?(v.text?.richText||[]).map(r=>r.text).join(''):v.text;if(v&&typeof v==='object'&&!(v instanceof Date))v=v.error||''}
+    if(v==null)return'';if(v instanceof Date)return ech(isNaN(v)?'':v.toLocaleDateString('fr-BE',{timeZone:'UTC',day:'2-digit',month:'2-digit',year:'numeric'}));
+    return typeof v==='number'?ech(nb(v,c.numFmt)):typeof v==='boolean'?(v?'VRAI':'FAUX'):ech(v)};
+  const F=new Map(),pris=new Set();let R=0,C=0,R0=1e9,C0=1e9;
+  for(const m of ws.model.merges||[]){const p=m.split(':').map(a=>{const[,l,r]=a.replace(/\$/g,'').match(/([A-Z]+)(\d+)/);return[+r,[...l].reduce((s,x)=>s*26+x.charCodeAt(0)-64,0)]});if(p.length<2)continue;const[[r1,c1],[r2,c2]]=p;F.set(r1+'/'+c1,[r2,c2]);if((r2-r1+1)*(c2-c1+1)<5000)for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)if(r!==r1||c!==c1)pris.add(r+'/'+c)}
+  // jusqu'à la dernière cellule remplie, colorée ou bordée
+  ws.eachRow((l,r)=>{if(r<=500)l.eachCell((c,k)=>{if(k<=60&&(c.value!=null||c.fill?.fgColor||c.border&&Object.keys(c.border).length)){R=Math.max(R,r);C=Math.max(C,k);R0=Math.min(R0,r);C0=Math.min(C0,k)}})});
+  if(!R)return'<p>Cette feuille est vide.</p>';
+  const L=[],K=[];for(let r=R0;r<=R;r++)if(!ws.getRow(r).hidden)L.push(r);for(let c=C0;c<=C;c++)if(!ws.getColumn(c).hidden)K.push(c);
+  const lar=c=>Math.round((ws.getColumn(c).width||ws.properties?.defaultColWidth||9.1)*7+5),TB={thin:1,hair:1,dotted:1,dashed:1,medium:2,double:3,thick:3,mediumDashed:2};
+  const bord=(c,s)=>{const b=c.border?.[s];return b?.style?`border-${s}:${TB[b.style]||1}px ${/dot|hair/.test(b.style)?'dotted':/dash/i.test(b.style)?'dashed':b.style==='double'?'double':'solid'} ${coul(b.color)||'#000'};`:''};
+  return`<table style="width:${K.reduce((s,c)=>s+lar(c),0)}px"><colgroup>${K.map(c=>`<col style="width:${lar(c)}px">`).join('')}</colgroup>${L.map(r=>`<tr style="height:${Math.round((ws.getRow(r).height||15)*4/3)}px">${K.map(k=>{
+    if(pris.has(r+'/'+k))return'';const c=ws.getCell(r,k),m=F.get(r+'/'+k),f=c.font||{},al=c.alignment||{},t=val(c),fd=c.fill?.type==='pattern'&&c.fill.pattern!=='none'?coul(c.fill.fgColor):'',fin=m?ws.getCell(m[0],m[1]):c;
+    const nu=typeof(c.value?.result??c.value)==='number',st=`${fd?`background:${fd};`:''}${coul(f.color)?`color:${coul(f.color)};`:''}${f.bold?'font-weight:700;':''}${f.italic?'font-style:italic;':''}${f.underline?'text-decoration:underline;':f.strike?'text-decoration:line-through;':''}${f.size?`font-size:${Math.min(40,f.size*4/3).toFixed(1)}px;`:''}text-align:${/^(left|right|center|justify)$/.test(al.horizontal)?al.horizontal:al.horizontal==='centerContinuous'?'center':nu?'right':'left'};vertical-align:${al.vertical==='middle'?'middle':al.vertical==='top'?'top':'bottom'};${al.wrapText||/\n/.test(t)?'white-space:pre-wrap;':''}${bord(c,'top')}${bord(c,'left')}${bord(fin,'bottom')}${bord(fin,'right')}`;
+    const cs=m?K.filter(x=>x>=k&&x<=m[1]).length:1,rs=m?L.filter(x=>x>=r&&x<=m[0]).length:1;
+    return`<td${cs>1?` colspan="${cs}"`:''}${rs>1?` rowspan="${rs}"`:''} style="${st}">${t}</td>`}).join('')}</tr>`).join('')}</table>`}
+return{notification,enHtml,
   liste,
   classeur(L){const{wb,img}=nouveau();L.forEach(x=>fiche(wb,x.p,x.reg,img));return wb.xlsx.writeBuffer()},
   cahier(a,L){const{wb,img}=nouveau();cahier(wb,a,L,img);return wb.xlsx.writeBuffer()}
