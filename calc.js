@@ -210,4 +210,7 @@ function blocs(plan,objets,voulu){
 }
 return {blocs,plusAns,partager,trouverCode,txt,cle,num,r3,dose,passages,quantite,compatible,lireEssai,lireFiche,registre};
 })();
+// Téléphone ou tablette. Une tablette Android demande souvent la « version ordinateur » et se présente alors comme un PC Linux :
+// on la reconnaît à son écran tactile. Un PC Windows à écran tactile reste un ordinateur.
+const MOBILE=typeof window!=='undefined'&&(/Android|iPhone|iPad|Mobi/i.test(navigator.userAgent)||navigator.userAgentData?.platform==='Android'||navigator.maxTouchPoints>0&&/^Linux/.test(navigator.platform||'')||navigator.maxTouchPoints>1&&/^Mac/.test(navigator.platform||''));
 if(typeof module!=='undefined')module.exports=CALC;

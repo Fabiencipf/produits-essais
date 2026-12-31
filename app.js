@@ -634,17 +634,44 @@ function vListings(){
   <div class="seg">${an.map(a=>`<button data-a="anp" data-v="${a}" aria-pressed="${a===S.anp}">${a}</button>`).join('')}</div>
   ${L.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Essai</th><th>Stade</th><th>Produit</th><th class="nb">Quantité</th><th class="nb">Objets traités</th><th>Préparé par</th></tr></thead><tbody>${L.map((g,i)=>g.P.map((p,n)=>`<tr${n<g.P.length-1?' class="su"':''}>${n?'<td></td><td></td><td></td>':`<td>${g.date!==L[i-1]?.date?`<b>${jr(g.date)}</b>`:`<span class="mut">${jr(g.date)}</span>`}</td><td>${D.essais.has(g.essaiId)?`<button class="lien" data-a="versEssai" data-v="${h(g.essaiId)}/${g.pas}"><b>${h(g.essai)}</b></button>`:`<b>${h(g.essai)}</b>`}</td><td>${h(g.stade)}</td>`}<td>${h(p.nom)}${p.firme?` <span class="mut">${h(p.firme)}</span>`:''}</td><td class="nb">${p.q?`<b>${q(p.q,p.u)}</b>`:''}${p.e?`${p.q?'<br>':''}<span class="mut">excédent éliminé ${q(p.e,p.u)}</span>`:''}</td><td class="nb">${p.nb||''}</td><td>${n?'':h([...g.qui].join(', '))}</td></tr>`).join('')).join('')}</tbody></table></div>`:`<div class="vide"><h2>Aucune préparation en ${S.anp}</h2><p>Chaque produit prélevé dans un essai s'inscrit ici, à sa date.</p></div>`}`;
 }
-// onglet Sauvegardes : le même pour les deux versions, ouvert à tous
+// onglet Sauvegardes : le même pour les deux versions, ouvert à tous.
+// Deux fichiers à ne pas confondre : les données (à remettre dans l'application) et la copie en lecture seule (à ouvrir).
+let aEnvoyer=null; // fichier préparé, en attente d'un second appui
+const peutPartager=()=>{try{return!!window.CIPF?.preparer&&!!navigator.canShare?.({files:[new File(['x'],'x.txt',{type:'text/plain'})]})}catch{return false}};
 function vSauve(){
   const d=String(lsGet('sauve','')).slice(0,10),j=d?Math.round((new Date(auj())-new Date(d))/864e5):0,non=lecture()?'disabled':'',dos=window.CIPF?.dossier,nd=dos?.possible?dos.nom():'';
+  const L=(t,x)=>`<div><dt>${t}</dt><dd>${x}</dd></div>`,B=(act,t,p)=>`<div class="row">${nd?`<button class="${p}" data-a="${act}" data-v="dossier" ${non}>${t}</button><button data-a="${act}" ${non}>Télécharger seulement</button>`:`<button class="${p}" data-a="${act}" ${non}>${t}</button>`}</div>`;
+  const der=`<p class="${d&&j<=14?'mut':'al'}">${d?`Dernière sauvegarde depuis cet appareil : ${jr(d)}${j>14?`, il y a ${j} jours`:''}.`:'Aucune sauvegarde faite depuis cet appareil.'}</p>`;
+  // téléphone, tablette : seulement la sauvegarde des données, envoyée à l'application OneDrive
+  if(MOBILE)return `<h1>Sauvegarder les données</h1>${non?'<p class="avis">Hors connexion, la sauvegarde n\'est pas disponible.</p>':''}
+  <section class="pan don">${peutPartager()?`<ol><li>Touche le bouton jaune.</li><li>Dans la liste, choisis <b>OneDrive</b>.</li><li>Choisis <b>Espace commun</b>, puis <b>Sauvegarde Stock produits GEP</b>, et valide.</li></ol>${der}
+  <div class="row"><button class="p" data-a="partager" ${non}>${aEnvoyer?'Fichier prêt : l\'envoyer vers OneDrive':'Sauvegarder sur SharePoint'}</button><button data-a="sauver" ${non}>Télécharger seulement</button></div>`
+  :`<p>Télécharge le fichier, puis ajoute-le au dossier partagé avec l'application OneDrive.${window.CIPF?'':' L\'envoi direct vers OneDrive marche seulement sur ton site GitHub.'}</p>${der}<div class="row"><button class="p" data-a="sauver" ${non}>Télécharger la sauvegarde</button></div>`}</section>
+  <p class="mut">Ce fichier ne se lit pas directement : il sert à récupérer les données en cas de problème. La copie en lecture seule et la remise d'une sauvegarde se font sur un ordinateur.</p>`;
   return `<h1>Sauvegardes</h1>${non?'<p class="avis">Hors connexion, les sauvegardes ne sont pas disponibles.</p>':''}
-  <section class="pan"><h2>Faire une sauvegarde</h2><p>Un seul fichier contient tout : produits, prélèvements, essais, personnel, commandes et feuilles Excel. Range-le sur le serveur du CIPF${window.CIPF?', jamais sur GitHub':' ou sur une clé USB'}.</p>
-  <p class="${d&&j<=14?'mut':'al'}">${d?`Dernière sauvegarde depuis cet appareil : ${jr(d)}${j>14?`, il y a ${j} jours`:''}.`:'Aucune sauvegarde faite depuis cet appareil.'}</p>
-  ${nd?`<div class="row"><button class="p" data-a="sauver" data-v="dossier" ${non}>Enregistrer dans « ${h(nd)} »</button><button data-a="sauver" ${non}>Télécharger une sauvegarde</button></div><p class="mut">Dossier partagé choisi sur cet ordinateur : <b>${h(nd)}</b>. OneDrive l'envoie ensuite sur SharePoint. <button class="lien" data-a="dossier">Changer de dossier</button> <button class="lien" data-a="dossierNon">Ne plus l'utiliser</button></p>`
-  :`<div class="row"><button class="p" data-a="sauver" ${non}>Télécharger une sauvegarde</button></div>`}</section>
-  ${dos&&!nd?`<section class="pan"><h2>Enregistrer directement sur SharePoint</h2>${dos.possible?`<ol><li>Dans SharePoint, ouvre le dossier partagé et clique sur « Ajouter un raccourci à OneDrive ».</li><li>Attends que le dossier apparaisse dans l'Explorateur de fichiers de cet ordinateur, sous ton OneDrive du CIPF.</li><li>Choisis-le ici, une seule fois.</li></ol><div class="row"><button data-a="dossier" ${non}>Choisir le dossier partagé…</button></div>`:`<p>Cette fonction marche sur un ordinateur, avec Chrome ou Edge. Sur cet appareil, télécharge la sauvegarde, puis ajoute le fichier au dossier partagé avec l'application OneDrive.</p>`}</section>`:''}
-  <section class="pan"><h2>Remettre une sauvegarde</h2><p>À utiliser seulement en cas de problème. Les fiches du fichier remplacent les fiches actuelles qui portent le même code${window.CIPF?", <b>pour toute l'équipe</b>":''}. Télécharge d'abord une nouvelle sauvegarde, pour pouvoir revenir en arrière.</p>
-  <div class="row"><button data-a="remettre" ${non}>Remettre une sauvegarde…</button></div></section>`}
+  <p>Il y a deux fichiers différents. L'un ne remplace pas l'autre.</p>
+  <div class="duo"><section class="pan don"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0"/></svg>Sauvegarde des données</h2><p class="role">Pour récupérer les données en cas de problème</p>
+  <dl>${L('Lecture','<b>Ne se lit pas directement.</b> Il faut la remettre dans l\'application, avec le bouton en bas de cette page.')}${L('Contenu','Toutes les données, avec les feuilles Excel des essais')}${L('Fichier','<code>CIPF_sauvegarde_donnees_…json</code>')}</dl>
+  <p class="${d&&j<=14?'mut':'al'}">${d?`Dernière sauvegarde depuis cet appareil : ${jr(d)}${j>14?`, il y a ${j} jours`:''}.`:'Aucune sauvegarde faite depuis cet appareil.'}</p>${B('sauver','Sauvegarder les données','p')}</section>
+  <section class="pan lec"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12c5-9 15-9 20 0-5 9-15 9-20 0z"/><circle cx="12" cy="12" r="3"/></svg>Copie en lecture seule</h2><p class="role">Pour regarder l'application, sans rien modifier</p>
+  <dl>${L('Lecture','<b>S\'ouvre d\'un double-clic</b> sur un ordinateur, sans internet ni mot de passe.')}${L('Contenu','Tous les écrans, comme au moment de la copie, sans les feuilles Excel')}${L('Fichier','<code>CIPF_copie_lecture_seule_…html</code>')}</dl>
+  <p class="al">Ce n'est pas une sauvegarde : elle ne permet pas de récupérer les données.</p>${B('consulter','Créer la copie en lecture seule','v')}</section></div>
+  ${nd?`<p class="mut">Les deux fichiers vont dans le dossier partagé <b>${h(nd)}</b>, choisi sur cet ordinateur. OneDrive les envoie ensuite sur SharePoint. <button class="lien" data-a="dossier">Changer de dossier</button> <button class="lien" data-a="dossierNon">Ne plus l'utiliser</button></p>`:''}${window.CIPF?'':'<p class="mut">L\'enregistrement direct dans le dossier partagé SharePoint marche seulement sur ton site GitHub. Ici, le fichier se télécharge : glisse-le ensuite dans le dossier.</p>'}
+  ${dos&&!nd?`<section class="pan"><h2>Enregistrer directement sur SharePoint</h2>${dos.possible?`<ol><li>Vérifie que le dossier partagé apparaît dans l'Explorateur de fichiers de cet ordinateur. Sinon, ouvre-le dans SharePoint et clique sur « Ajouter un raccourci à OneDrive ».</li><li>Choisis-le ici, une seule fois.</li></ol><div class="row"><button data-a="dossier" ${non}>Choisir le dossier partagé…</button></div>`:`<p>Cette fonction marche sur un ordinateur, avec Chrome ou Edge. Sur cet appareil, télécharge le fichier, puis ajoute-le au dossier partagé avec l'application OneDrive.</p>`}</section>`:''}
+  <section class="pan"><h2>Remettre une sauvegarde des données</h2><p>À utiliser seulement en cas de problème. Les fiches du fichier remplacent les fiches actuelles qui portent le même code${window.CIPF?", <b>pour toute l'équipe</b>":''}. Fais d'abord une nouvelle sauvegarde des données, pour pouvoir revenir en arrière.</p>
+  <div class="row"><button data-a="remettre" ${non}>Remettre une sauvegarde des données…</button></div></section>`}
+// Copie à consulter : l'application et ses données dans une seule page, sans connexion, sans feuilles Excel et sans rien pouvoir modifier
+const p2=x=>String(x).padStart(2,'0');
+async function pageFigee(n,donnees,modele){
+  const lire=async u=>{const r=await fetch(u);if(!r.ok)throw{msg:"La copie n'a pas pu être préparée. Vérifie la connexion et réessaie."};return r.text()},page=await lire(modele);
+  const S=[...page.matchAll(/<script src="([^"]+)"><\/script>/g)].map(x=>x[1]).filter(u=>!/^(config|supabase|base)\.js/.test(u)),J=await Promise.all(S.map(lire)),sur=t=>t.replace(/<\/(script)/gi,'<\\/$1');
+  const Q=`${p2(n.getDate())}/${p2(n.getMonth()+1)}/${n.getFullYear()} à ${p2(n.getHours())}:${p2(n.getMinutes())}`,don=JSON.stringify(donnees).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+  const amorce=`const SUPABASE_URL='';(()=>{const D=${don};window.CIPF={admin:false,nom:'',email:'',lecture:true,fige:true,menu(){}};
+const vue=c=>({docs:Object.entries(D[c]||{}).map(([id,d])=>({id,data:()=>d})),metadata:{fromCache:false}});
+window.claude={use:async n=>n==='db'?{collection:c=>({get:async()=>vue(c),onSnapshot:f=>f(vue(c))})}:null};
+document.body.classList.add('equipe','lecture','fige');document.querySelector('nav [data-v=sauve]')?.remove();
+document.querySelector('header').insertAdjacentHTML('afterend','<div id="hl" role="status"><span><b>Copie en lecture seule</b> du ${Q}. Elle ne se met pas à jour et ne sert pas de sauvegarde.</span></div>')})();`;
+  return page.replace(/<meta name="claude:search"[^>]*>/,'').replace(/<link rel="stylesheet" href="https:[^>]*>/g,'').replace(/<title>[^<]*/,()=>`<title>CIPF, copie du ${Q}`).replace(/<script src="([^"]+)"><\/script>/g,(m,u)=>/^(config|supabase|base)\.js/.test(u)?'':`${/^app\.js/.test(u)?`<script>${amorce}<\/script>`:''}<script>${sur(J[S.indexOf(u)])}<\/script>`)}
 function vCommandes(){
   const T=[...D.commandes.values()].sort((a,b)=>cle(a.firme).localeCompare(cle(b.firme))||cle(a.nom).localeCompare(cle(b.nom))||a.date.localeCompare(b.date)),
     att=T.filter(c=>recus(c).length<c.nb),L=S.cmd==='tout'?T:S.cmd==='recu'?T.filter(c=>recus(c).length>=c.nb):att;
@@ -920,8 +947,8 @@ notifiant:{html:()=>{const n=lsGet('notifiant',{});return `<h2>Données du notif
   async ok(){lsSet('notifiant',Object.fromEntries(['nom','adresse','contact','mail','tel','resp','lieu'].map(k=>[k,val('n-'+k)])));toast('Données du notifiant enregistrées')}},
 // Même fichier que dans la version de l'équipe (base.js) : il passe de l'une à l'autre
 cloud:{html:()=>`<h2>État du cloud</h2><p class="nua nuag" data-nua role="status"><i></i><span></span></p><p class="mut">Vérifié à ${NUA.a?new Date(NUA.a).toLocaleTimeString('fr-BE',{hour:'2-digit',minute:'2-digit'}):'…'}. Le cloud est l'endroit où sont gardées toutes les données.</p><p>${NUA.e==='ko'?(navigator.onLine===false?"Cet appareil n'a pas de connexion internet.":'Le cloud ne répond pas. Vérifie la connexion, puis recharge la page.')+" Rien de ce qui est déjà enregistré n'est perdu.":NUA.e==='ok'?'Ce que tu encodes est enregistré.':''}</p><div class="pied row"><button type="button" data-a="fermer">Fermer</button><button type="button" class="p" data-a="sonder">Vérifier maintenant</button></div>`},
-sauvegarde:{html:()=>`<h2>Remettre une sauvegarde</h2><p class="mut">Les fiches du fichier remplacent celles qui portent le même code. Ce qui a été ajouté depuis reste en place. Les changements faits sur ces fiches depuis la sauvegarde seront perdus.</p><label>Fichier de sauvegarde<input type="file" id="sv-f" accept=".json,application/json"></label><label class="c"><input type="checkbox" id="sv-ok">Oui, remplacer les fiches actuelles par celles du fichier</label>${pied('Remettre')}`,
-  async ok(){const f=$('sv-f').files[0];oblig(f,'Choisis le fichier de sauvegarde.');let x;try{x=JSON.parse(await f.text())}catch{}oblig(x?.application==='CIPF produits et essais'&&x.donnees,"Ce fichier n'est pas une sauvegarde de cette application.");oblig(val('sv-ok'),'Coche la case pour confirmer.');
+sauvegarde:{html:()=>`<h2>Remettre une sauvegarde des données</h2><p class="mut">Les fiches du fichier remplacent celles qui portent le même code. Ce qui a été ajouté depuis reste en place. Les changements faits sur ces fiches depuis la sauvegarde seront perdus.</p><label>Fichier « CIPF_sauvegarde_donnees »<input type="file" id="sv-f" accept=".json,.txt,application/json,text/plain"></label><label class="c"><input type="checkbox" id="sv-ok">Oui, remplacer les fiches actuelles par celles du fichier</label>${pied('Remettre')}`,
+  async ok(){const f=$('sv-f').files[0];oblig(f,'Choisis le fichier de sauvegarde.');oblig(!/\.html?$/i.test(f.name),"C'est une copie en lecture seule : elle ne contient pas de sauvegarde. Choisis un fichier « CIPF_sauvegarde_donnees ».");let x;try{x=JSON.parse(await f.text())}catch{}oblig(x?.application==='CIPF produits et essais'&&x.donnees,"Ce fichier n'est pas une sauvegarde de cette application.");oblig(val('sv-ok'),'Coche la case pour confirmer.');
     let n=0;for(const col of Object.keys(D))for(const[id,d]of Object.entries(x.donnees[col]||{})){await ecrire(col+'/'+id,d);n++}
     for(const[id,d]of Object.entries(x.donnees.fichiers||{}))await ecrire('fichiers/'+id,d);
     toast(`${n} fiches remises (sauvegarde du ${jr(txt(x.date).slice(0,10))})`)}},
@@ -1139,12 +1166,22 @@ const A={
     return EXCEL.notification({...lsGet('notifiant',{}),date:auj()},notif(S.ann).L.map(t=>({essai:t.e.numero,type:t.p.nature,nom:t.p.nom,matiere:t.p.matiere,culture:t.culture,debut:t.debut,iu:t.p.agreation,lieu:t.e.lieu,q:Math.round(t.q*100)/1e5,u:t.p.unite==='ml'?'l':'kg',nb:t.nb||''})))}),
   dossier:async()=>{try{const n=await window.CIPF.dossier.choisir();if(n)toast(`Dossier « ${n} » choisi`);render()}catch(e){toast(errTxt(e))}},
   dossierNon:async()=>{await window.CIPF.dossier.oublier();render()},
+  consulter:async(v,b)=>{b.disabled=true;toast('Préparation de la copie…');try{
+      if(window.CIPF)toast(await window.CIPF.consulter({dossier:v==='dossier',page:pageFigee}));
+      else{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');
+        await dl.save({filename:`CIPF_copie_lecture_seule_${auj()}.html`,data:await pageFigee(new Date(),Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))])),'modele.txt')});toast('Copie en lecture seule téléchargée')}
+    }catch(e){console.warn('copie',e?.code||e);toast(e?.code==='declined'?'Téléchargement annulé':e?.code?"Claude n'a pas accepté ce fichier. Fais la copie depuis ton site GitHub.":errTxt(e))}b.disabled=false},
   remettre:()=>window.CIPF?window.CIPF.restaurer(m=>{toast(m);render()}):ouvrir('sauvegarde'),
+  // le partage exige un appui récent : si la préparation a été longue, le bouton demande un second appui
+  partager:async(v,b)=>{b.disabled=true;try{if(!aEnvoyer){toast('Préparation de la sauvegarde…');aEnvoyer=await window.CIPF.preparer();setTimeout(()=>{aEnvoyer=null},600000)}
+      await navigator.share({files:[aEnvoyer]});aEnvoyer=null;lsSet('sauve',auj());render();toast('Fichier transmis. Vérifie dans OneDrive qu\'il est bien arrivé.')}
+    catch(e){if(e?.name==='NotAllowedError'&&aEnvoyer){render();toast('Fichier prêt : touche encore une fois le bouton jaune.')}else{if(e?.name!=='AbortError')aEnvoyer=null;toast(e?.name==='AbortError'?'Envoi annulé.':e?.name?"L'envoi n'a pas marché. Touche « Télécharger seulement ».":errTxt(e));render()}}
+    b.disabled=false},
   sauver:async(v,b)=>{if(window.CIPF){if(b)b.disabled=true;toast('Préparation de la sauvegarde…');try{const m=await window.CIPF.sauver({dossier:v==='dossier'});lsSet('sauve',auj());render();toast(m)}catch(e){toast(errTxt(e))}if(b)b.disabled=false;return}try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
       oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');oblig(!file.length,'Des prélèvements ne sont pas encore enregistrés. Réessaie dans un instant.');
       toast('Préparation de la sauvegarde…');const T=Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]));
       T.fichiers=Object.fromEntries((await attendre(db.collection('fichiers').get(),120000)).docs.map(x=>[x.id,x.data()]));
-      await dl.save({filename:`CIPF_sauvegarde_${auj()}.json`,data:JSON.stringify({application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
+      await dl.save({filename:`CIPF_sauvegarde_donnees_${auj()}.json`,data:JSON.stringify({lisez_moi:"Sauvegarde des données : ce fichier ne se lit pas directement. Pour l'utiliser : application Produits et essais CIPF, onglet Sauvegardes, Remettre une sauvegarde des données.",application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
       lsSet('sauve',auj());render();toast(`Sauvegarde faite : ${D.produits.size} produits, ${D.essais.size} essais, ${D.mouvements.size} mouvements`)}
     catch(e){const m=e?.code==='declined'?'Téléchargement annulé':errTxt(e);if($('ferr'))$('ferr').textContent=m;toast(m)}},
   cloud:()=>{ouvrir('cloud');montrerNuage()},sonder:async(v,b)=>{b.disabled=true;b.textContent='Vérification…';await sonderNuage();if(b.isConnected){ouvrir('cloud');montrerNuage()}},
@@ -1156,7 +1193,11 @@ const A={
 };
 // Version de l'équipe ouverte sans connexion : on consulte, on n'écrit rien
 const VUE=new Set('xlFin onglet ouvrir retour arc classe types xl xlRe xOrig lt pas obj plier prod voirTab suiv fiche fermer tri annee fcmd per anp ans ord lpv lpa ann ouvrir2 versEssai xCahier xPrep xPer xProduits xNotif imprimer xClasseur xFiche'.split(' '));
-const pasEcrire=()=>toast('Hors connexion : consultation seulement.');
+const pasEcrire=()=>toast(window.CIPF?.fige?'Copie en lecture seule : rien ne peut être modifié.':'Hors connexion : consultation seulement.');
+// copie à consulter (fichier enregistré) : les boutons sans effet disparaissent, les V et les cases restent visibles
+if(window.CIPF?.fige){for(const k of VUE)if(/^x/.test(k))VUE.delete(k);
+  const trier=()=>{for(const b of document.querySelectorAll('main [data-a],dialog [data-a]'))if(!VUE.has(b.dataset.a)&&b.dataset.a!=='tic')b.style.display='none'};
+  for(const x of[$('main'),$('form')])new MutationObserver(trier).observe(x,{childList:true,subtree:true})}
 document.addEventListener('change',e=>{if(!lecture())return;const t=e.target;if($('main').contains(t)&&t.id!=='aller'&&!/^cherl?$/.test(t.id)||t.id==='qui'&&t.value==='+'){e.stopImmediatePropagation();if(t.id==='qui')t.value=lsGet('qui','');pasEcrire()}},true);
 const geler=()=>{if(lecture())for(const x of $('main').querySelectorAll('input,select'))if(x.id!=='aller'&&!/^cherl?$/.test(x.id))x.disabled=true};
 new MutationObserver(geler).observe($('main'),{childList:true,subtree:true});

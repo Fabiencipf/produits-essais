@@ -97,7 +97,7 @@ async function verifier(){
     boite(`<div class="bo">${LOGO}<p class="al">${error.code==='42P01'||error.code==='PGRST205'?"La base n'est pas encore installée : lance le script SQL dans Supabase.":'Les données ne répondent pas. Vérifie ta connexion internet.'}</p><button class="p" id="cx-r">Réessayer</button></div>`);$('cx-r').onclick=()=>{boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);verifier()};return}
   if(!data?.actif){effacerCopie(session.user.email);boite(`<div class="bo">${LOGO}<p>Ton compte <b>${h(session.user.email)}</b> n'est pas encore activé. Demande à un administrateur de l'activer dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
   if(!data.nom)return demanderNom(data);
-  moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu,sauver:o=>X.sauver(o),dossier:dossierCIPF,restaurer:f=>X.restaurer(f)};
+  moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu,sauver:o=>X.sauver(o),preparer:()=>X.preparer(),consulter:o=>X.consulter(o),dossier:dossierCIPF,restaurer:f=>X.restaurer(f)};
   if(localStorage.getItem('cipf:compte')!==data.id){localStorage.setItem('cipf:compte',data.id);localStorage.setItem('cipf:qui',JSON.stringify(data.nom))}
   await dossierPret;boutonSortie();cx.hidden=true;cx.innerHTML='';entre();
 }
@@ -193,10 +193,18 @@ const menu=()=>voir(`<h2>Mon compte</h2><p><b>${h(moi.nom)}</b><br><span class="
 // Dossier partagé (SharePoint synchronisé par OneDrive) : choisi une fois par ordinateur, avec Chrome ou Edge
 let dossier=null;const DOS='dossier-sauvegarde';
 const dossierPret=coffre(s=>s.get(DOS)).then(d=>{dossier=d?.h||null},()=>{});
-const dossierCIPF={possible:typeof window.showDirectoryPicker==='function'&&!/Android|Mobi/i.test(navigator.userAgent),nom:()=>dossier?.name||'',pret:dossierPret,
+const dossierCIPF={possible:typeof window.showDirectoryPicker==='function'&&!MOBILE,nom:()=>dossier?.name||'',pret:dossierPret,
   choisir:async()=>{let d;try{d=await window.showDirectoryPicker({id:'cipf-sauvegardes',mode:'readwrite'})}catch(e){if(e?.name==='AbortError')return'';throw{msg:"Ce dossier n'a pas pu être ouvert. Choisis un sous-dossier, par exemple « Sauvegardes CIPF »."}}
     dossier=d;try{await coffre(s=>s.put({h:d},DOS))}catch{}return d.name},
   oublier:async()=>{dossier=null;try{await coffre(s=>s.delete(DOS))}catch{}}};
+const p2=x=>String(x).padStart(2,'0'),jourF=n=>`${n.getFullYear()}-${p2(n.getMonth()+1)}-${p2(n.getDate())}`;
+const permis=async D=>{if(await D.requestPermission({mode:'readwrite'})!=='granted')throw{msg:"Le navigateur n'a pas reçu l'autorisation d'écrire dans ce dossier. Recommence et choisis « Autoriser »."}};
+async function deposer(D,nom,J){
+  try{const f=await D.getFileHandle(nom,{create:true}),w=await f.createWritable();await w.write(J);await w.close();
+    if((await f.getFile()).size!==new Blob([J]).size)throw 0} // relu : le fichier est complet
+  catch(e){console.warn('dossier',e?.name);throw{msg:e?.name==='NotFoundError'?`Le dossier « ${D.name} » est introuvable. Il a peut-être été déplacé : choisis-le à nouveau.`:`Impossible d'écrire dans « ${D.name} ». Vérifie que OneDrive est ouvert, ou télécharge le fichier.`}}}
+const lesDonnees=async()=>{await Promise.all(COLS.map(relire));const S={lisez_moi:"Sauvegarde des données : ce fichier ne se lit pas directement. Pour l'utiliser : application Produits et essais CIPF, onglet Sauvegardes, Remettre une sauvegarde des données.",application:'CIPF produits et essais',date:new Date().toISOString(),donnees:{...Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])])),fichiers:await fichiers()}},J=JSON.stringify(S);
+    const n=new Date(),jour=jourF(n),bilan=`${T.produits.size} produits, ${T.essais.size} essais, ${T.mouvements.size} mouvements`;return{J,n,jour,bilan}};
 const X={fermer:()=>fen.close(),menu,sortir,sonder:async b=>{b.disabled=true;b.textContent='Vérification…';await verifNuage();if(b.isConnected)etatNuage()},
   mdp:()=>voir(`<h2>Changer mon mot de passe</h2><label>Nouveau mot de passe<input id="m-1" type="password" autocomplete="new-password"></label><label>Encore une fois<input id="m-2" type="password" autocomplete="new-password"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Enregistrer</button></div>`,async()=>{
     const a=$('m-1').value;if(a.length<8)throw{msg:'Au moins 8 caractères.'};if(a!==$('m-2').value)throw{msg:'Les deux mots de passe sont différents.'};
@@ -213,17 +221,17 @@ const X={fermer:()=>fen.close(),menu,sortir,sonder:async b=>{b.disabled=true;b.t
       await X.comptes();bien(C.length?'Comptes enregistrés.':'Rien à changer.')})},
   // { dossier:true } : écrit dans le dossier choisi ; sinon, ou si le dossier refuse, téléchargement ordinaire
   sauver:async o=>{const D=o?.dossier&&dossier;
-    if(D&&await D.requestPermission({mode:'readwrite'})!=='granted')throw{msg:"Le navigateur n'a pas reçu l'autorisation d'écrire dans ce dossier. Recommence et choisis « Autoriser »."};
-    await Promise.all(COLS.map(relire));const S={application:'CIPF produits et essais',date:new Date().toISOString(),donnees:{...Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])])),fichiers:await fichiers()}},J=JSON.stringify(S);
-    const n=new Date(),p=x=>String(x).padStart(2,'0'),jour=`${n.getFullYear()}-${p(n.getMonth()+1)}-${p(n.getDate())}`,bilan=`${T.produits.size} produits, ${T.essais.size} essais, ${T.mouvements.size} mouvements`;
-    if(D){const nom=`CIPF_sauvegarde_${jour}_${p(n.getHours())}h${p(n.getMinutes())}m${p(n.getSeconds())}.json`;
-      try{const f=await D.getFileHandle(nom,{create:true}),w=await f.createWritable();await w.write(J);await w.close();
-        if((await f.getFile()).size!==new Blob([J]).size)throw 0} // relu : le fichier est complet
-      catch(e){console.warn('dossier',e?.name);throw{msg:e?.name==='NotFoundError'?`Le dossier « ${D.name} » est introuvable. Il a peut-être été déplacé : choisis-le à nouveau.`:`Impossible d'écrire dans « ${D.name} ». Vérifie que OneDrive est ouvert, ou télécharge la sauvegarde.`}}
-      return`Sauvegarde enregistrée dans « ${D.name} » : ${bilan}`}
-    enregistrer(`CIPF_sauvegarde_${jour}.json`,J,'application/json');return`Sauvegarde téléchargée : ${bilan}`},
-  restaurer:fini=>voir(`<h2>Remettre une sauvegarde</h2><p>Les fiches de la sauvegarde remplacent celles qui portent le même code, <b>pour toute l'équipe</b>. Ce qui a été ajouté depuis reste en place.</p><p class="al">Les changements faits sur ces fiches depuis la sauvegarde seront perdus. Télécharge d'abord une nouvelle sauvegarde, pour pouvoir revenir en arrière.</p><label>Fichier de sauvegarde<input id="r-f" type="file" accept=".json,application/json"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="fermer">Annuler</button><button class="p" type="submit">Remettre</button></div>`,async()=>{
-    const f=$('r-f').files[0];if(!f)throw{msg:'Choisis le fichier de sauvegarde.'};let S;try{S=JSON.parse(await f.text())}catch{}if(S?.application!=='CIPF produits et essais')throw{msg:"Ce fichier n'est pas une sauvegarde de cette application."};
+    if(D)await permis(D);const{J,n,jour,bilan}=await lesDonnees();
+    if(D){await deposer(D,`CIPF_sauvegarde_donnees_${jour}_${p2(n.getHours())}h${p2(n.getMinutes())}m${p2(n.getSeconds())}.json`,J);
+      return`Données sauvegardées dans « ${D.name} » : ${bilan}`}
+    enregistrer(`CIPF_sauvegarde_donnees_${jour}.json`,J,'application/json');return`Sauvegarde téléchargée : ${bilan}`},
+  // téléphone, tablette : le partage d'Android refuse .json, le même contenu part donc en .txt
+  preparer:async()=>{const{J,n,jour}=await lesDonnees();return new File([J],`CIPF_sauvegarde_donnees_${jour}_${p2(n.getHours())}h${p2(n.getMinutes())}m${p2(n.getSeconds())}.txt`,{type:'text/plain'})},
+  consulter:async o=>{const D=o?.dossier&&dossier;if(D)await permis(D);await Promise.all(COLS.map(relire));const n=new Date(),nom=`CIPF_copie_lecture_seule_${jourF(n)}.html`,J=await o.page(n,Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])])),'index.html');
+    if(D){await deposer(D,nom,J);return`Copie en lecture seule enregistrée dans « ${D.name} »`}
+    enregistrer(nom,J,'text/html');return'Copie en lecture seule téléchargée'},
+  restaurer:fini=>voir(`<h2>Remettre une sauvegarde des données</h2><p>Les fiches de la sauvegarde remplacent celles qui portent le même code, <b>pour toute l'équipe</b>. Ce qui a été ajouté depuis reste en place.</p><p class="al">Les changements faits sur ces fiches depuis la sauvegarde seront perdus. Télécharge d'abord une nouvelle sauvegarde, pour pouvoir revenir en arrière.</p><label>Fichier « CIPF_sauvegarde_donnees »<input id="r-f" type="file" accept=".json,.txt,application/json,text/plain"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="fermer">Annuler</button><button class="p" type="submit">Remettre</button></div>`,async()=>{
+    const f=$('r-f').files[0];if(!f)throw{msg:'Choisis le fichier de sauvegarde.'};if(/\.html?$/i.test(f.name))throw{msg:"C'est une copie en lecture seule : elle ne contient pas de sauvegarde. Choisis un fichier « CIPF_sauvegarde_donnees »."};let S;try{S=JSON.parse(await f.text())}catch{}if(S?.application!=='CIPF produits et essais')throw{msg:"Ce fichier n'est pas une sauvegarde de cette application."};
     const R=COLS.flatMap(col=>Object.entries(S.donnees?.[col]||{}).map(([id,data])=>({col,id,data})));if(!confirm(`Remettre ${R.length} fiches de la sauvegarde du ${new Date(S.date).toLocaleDateString('fr-BE')} ?`))return;
     for(let i=0;i<R.length;i+=200){const{error}=await sb.from('donnees').upsert(R.slice(i,i+200),{onConflict:'col,id'});if(error)throw E(error)}
     // les fichiers Excel à part : un par un, sans bloquer le reste
