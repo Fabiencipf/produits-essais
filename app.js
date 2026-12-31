@@ -147,6 +147,14 @@ async function verrou(id,fn){
 const cleV=(col,id)=>col==='essais'?'e-'+id.replace(/[^A-Za-z0-9-]/g,'_').slice(0,45):'fiches';
 const modifier=(col,id,fn)=>verrou(cleV(col,id),async()=>{const s=await attendre(db.doc(col+'/'+id).get());if(!s.exists)throw{msg:`${id} a été supprimé par quelqu'un d'autre.`,perdu:true};
   const y=propre(s.data());delete y.id;const z=fn(propre(y));await ecrire(col+'/'+id,z,y);D[col].set(id,{...z,id});return z});
+// état du cloud dans la version de Claude ; la version de l'équipe a le sien dans base.js
+const NUA={e:'',a:0,c:null};
+const montrerNuage=()=>{for(const n of document.querySelectorAll('[data-nua]')){n.dataset.e=NUA.e;n.querySelector('span').textContent=NUA.e==='ok'?'Cloud actif':NUA.e==='ko'?'Cloud inactif':'Cloud : vérification…'}};
+const poserNuage=e=>{NUA.e=e;NUA.a=Date.now();montrerNuage()};
+const essaiNuage=async()=>{if(!db||navigator.onLine===false)return false;try{return!(await attendre(db.collection('personnes').get(),8000)).metadata?.fromCache}catch{return false}};
+const sonderNuage=()=>NUA.c??=(async()=>{let ok=await essaiNuage();if(!ok&&db&&navigator.onLine!==false){await new Promise(z=>setTimeout(z,2500));ok=await essaiNuage()}poserNuage(ok?'ok':'ko')})().finally(()=>NUA.c=null);
+if(typeof SUPABASE_URL==='undefined'){document.body.classList.add('equipe');$('qui').insertAdjacentHTML('beforebegin','<button id="nua" class="nua" type="button" data-nua data-a="cloud" title="État du cloud"><i></i><span></span></button>');montrerNuage();
+  addEventListener('online',()=>sonderNuage());addEventListener('offline',()=>poserNuage('ko'));setInterval(()=>document.visibilityState==='visible'&&sonderNuage(),60000)}
 async function frais(col){const s=await attendre(db.collection(col).get());return new Map(s.docs.map(d=>[d.id,{...d.data(),id:d.id}]))}
 
 /* ---------- prélèvements : un V = prélevé = déduit du stock ---------- */
@@ -242,13 +250,13 @@ function render(){
   attente=false;
   for(const b of $('nav').children)b.dataset.v===S.onglet?(b.setAttribute('aria-current','page'),b.offsetLeft+b.offsetWidth>$('nav').offsetLeft+$('nav').clientWidth+$('nav').scrollLeft&&($('nav').scrollLeft=b.offsetLeft-$('nav').offsetLeft-40)):b.removeAttribute('aria-current');
   const v=$('qui').value||lsGet('qui','');
-  const gens='<option value="">Qui es-tu ?</option>'+[...D.personnes.values()].sort((a,b)=>a.nom.localeCompare(b.nom)).map(p=>`<option>${h(p.nom)}</option>`).join('')+'<option value="+">Gérer la liste du personnel…</option>'+(window.CIPF?'<option value="@">Mon compte…</option>':'<option value="@">Sauvegarde…</option>');
+  const gens='<option value="">Qui es-tu ?</option>'+[...D.personnes.values()].sort((a,b)=>a.nom.localeCompare(b.nom)).map(p=>`<option>${h(p.nom)}</option>`).join('')+'<option value="+">Gérer la liste du personnel…</option>'+(window.CIPF?'<option value="@">Mon compte…</option>':'');
   if(gens!==dernGens){dernGens=gens;$('qui').innerHTML=gens}
   $('qui').value=v;if(!$('qui').value)$('qui').value='';
   $('firmes').innerHTML=firmes().map(f=>`<option value="${h(f)}">`).join('');
   const lpA=$('lp'),posL=lpA&&[lpA.scrollLeft,lpA.scrollTop];
   const av=$('tab'),pos=av&&[av.dataset.v,av.scrollLeft,av.scrollTop];
-  $('main').innerHTML=S.onglet==='stock'?vStock():S.onglet==='cahier'?vCahier():S.onglet==='produits'?vProduits():S.onglet==='notif'?vNotif():S.onglet==='commandes'?vCommandes():S.onglet==='prepa'||S.onglet==='perem'?vListings():essai()?vEssai():vEssais();
+  $('main').innerHTML=S.onglet==='stock'?vStock():S.onglet==='cahier'?vCahier():S.onglet==='produits'?vProduits():S.onglet==='notif'?vNotif():S.onglet==='sauve'?vSauve():S.onglet==='commandes'?vCommandes():S.onglet==='prepa'||S.onglet==='perem'?vListings():essai()?vEssai():vEssais();
   if(posL&&$('lp')){$('lp').scrollLeft=posL[0];$('lp').scrollTop=posL[1]}
   document.body.classList.toggle('large',!!$('lp'));document.body.classList.toggle('prep',!!$('tab'));ajuster();
   // le tableau garde sa position après chaque V
@@ -626,6 +634,17 @@ function vListings(){
   <div class="seg">${an.map(a=>`<button data-a="anp" data-v="${a}" aria-pressed="${a===S.anp}">${a}</button>`).join('')}</div>
   ${L.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Essai</th><th>Stade</th><th>Produit</th><th class="nb">Quantité</th><th class="nb">Objets traités</th><th>Préparé par</th></tr></thead><tbody>${L.map((g,i)=>g.P.map((p,n)=>`<tr${n<g.P.length-1?' class="su"':''}>${n?'<td></td><td></td><td></td>':`<td>${g.date!==L[i-1]?.date?`<b>${jr(g.date)}</b>`:`<span class="mut">${jr(g.date)}</span>`}</td><td>${D.essais.has(g.essaiId)?`<button class="lien" data-a="versEssai" data-v="${h(g.essaiId)}/${g.pas}"><b>${h(g.essai)}</b></button>`:`<b>${h(g.essai)}</b>`}</td><td>${h(g.stade)}</td>`}<td>${h(p.nom)}${p.firme?` <span class="mut">${h(p.firme)}</span>`:''}</td><td class="nb">${p.q?`<b>${q(p.q,p.u)}</b>`:''}${p.e?`${p.q?'<br>':''}<span class="mut">excédent éliminé ${q(p.e,p.u)}</span>`:''}</td><td class="nb">${p.nb||''}</td><td>${n?'':h([...g.qui].join(', '))}</td></tr>`).join('')).join('')}</tbody></table></div>`:`<div class="vide"><h2>Aucune préparation en ${S.anp}</h2><p>Chaque produit prélevé dans un essai s'inscrit ici, à sa date.</p></div>`}`;
 }
+// onglet Sauvegardes : le même pour les deux versions, ouvert à tous
+function vSauve(){
+  const d=String(lsGet('sauve','')).slice(0,10),j=d?Math.round((new Date(auj())-new Date(d))/864e5):0,non=lecture()?'disabled':'',dos=window.CIPF?.dossier,nd=dos?.possible?dos.nom():'';
+  return `<h1>Sauvegardes</h1>${non?'<p class="avis">Hors connexion, les sauvegardes ne sont pas disponibles.</p>':''}
+  <section class="pan"><h2>Faire une sauvegarde</h2><p>Un seul fichier contient tout : produits, prélèvements, essais, personnel, commandes et feuilles Excel. Range-le sur le serveur du CIPF${window.CIPF?', jamais sur GitHub':' ou sur une clé USB'}.</p>
+  <p class="${d&&j<=14?'mut':'al'}">${d?`Dernière sauvegarde depuis cet appareil : ${jr(d)}${j>14?`, il y a ${j} jours`:''}.`:'Aucune sauvegarde faite depuis cet appareil.'}</p>
+  ${nd?`<div class="row"><button class="p" data-a="sauver" data-v="dossier" ${non}>Enregistrer dans « ${h(nd)} »</button><button data-a="sauver" ${non}>Télécharger une sauvegarde</button></div><p class="mut">Dossier partagé choisi sur cet ordinateur : <b>${h(nd)}</b>. OneDrive l'envoie ensuite sur SharePoint. <button class="lien" data-a="dossier">Changer de dossier</button> <button class="lien" data-a="dossierNon">Ne plus l'utiliser</button></p>`
+  :`<div class="row"><button class="p" data-a="sauver" ${non}>Télécharger une sauvegarde</button></div>`}</section>
+  ${dos&&!nd?`<section class="pan"><h2>Enregistrer directement sur SharePoint</h2>${dos.possible?`<ol><li>Dans SharePoint, ouvre le dossier partagé et clique sur « Ajouter un raccourci à OneDrive ».</li><li>Attends que le dossier apparaisse dans l'Explorateur de fichiers de cet ordinateur, sous ton OneDrive du CIPF.</li><li>Choisis-le ici, une seule fois.</li></ol><div class="row"><button data-a="dossier" ${non}>Choisir le dossier partagé…</button></div>`:`<p>Cette fonction marche sur un ordinateur, avec Chrome ou Edge. Sur cet appareil, télécharge la sauvegarde, puis ajoute le fichier au dossier partagé avec l'application OneDrive.</p>`}</section>`:''}
+  <section class="pan"><h2>Remettre une sauvegarde</h2><p>À utiliser seulement en cas de problème. Les fiches du fichier remplacent les fiches actuelles qui portent le même code${window.CIPF?", <b>pour toute l'équipe</b>":''}. Télécharge d'abord une nouvelle sauvegarde, pour pouvoir revenir en arrière.</p>
+  <div class="row"><button data-a="remettre" ${non}>Remettre une sauvegarde…</button></div></section>`}
 function vCommandes(){
   const T=[...D.commandes.values()].sort((a,b)=>cle(a.firme).localeCompare(cle(b.firme))||cle(a.nom).localeCompare(cle(b.nom))||a.date.localeCompare(b.date)),
     att=T.filter(c=>recus(c).length<c.nb),L=S.cmd==='tout'?T:S.cmd==='recu'?T.filter(c=>recus(c).length>=c.nb):att;
@@ -900,10 +919,11 @@ cloture:{html:a=>{const e=D.essais.get(a.e),P=passage(e,a.pas),L=P.O.filter(x=>x
 notifiant:{html:()=>{const n=lsGet('notifiant',{});return `<h2>Données du notifiant</h2><p class="mut">Gardées sur cet appareil et reprises dans chaque formulaire EN048.</p>${ch('n-nom','Nom de la personne physique ou morale',n.nom)}${ch('n-adresse','Adresse',n.adresse)}<div class="g2">${ch('n-contact','Personne de contact : nom et prénom',n.contact)}${ch('n-mail','E-mail',n.mail,'type="email"')}${ch('n-tel','Téléphone',n.tel,'type="tel"')}</div>${ch('n-resp','Personne responsable : nom, prénom et fonction',n.resp)}${ch('n-lieu','Lieu de signature',n.lieu)}${pied('Enregistrer')}`},
   async ok(){lsSet('notifiant',Object.fromEntries(['nom','adresse','contact','mail','tel','resp','lieu'].map(k=>[k,val('n-'+k)])));toast('Données du notifiant enregistrées')}},
 // Même fichier que dans la version de l'équipe (base.js) : il passe de l'une à l'autre
-sauvegarde:{html:()=>{const d=lsGet('sauve','');return `<h2>Sauvegarde</h2><p>Un seul fichier contient tout : produits, prélèvements, essais, personnel et commandes. Range-le sur le serveur du CIPF ou sur une clé USB.</p><p class="${d?'mut':'al'}">${d?'Dernière sauvegarde depuis cet appareil : '+jr(d):'Aucune sauvegarde faite depuis cet appareil.'}</p><button type="button" class="p" data-a="sauver">Télécharger une sauvegarde</button>
-  <h3>Remettre une sauvegarde</h3><p class="mut">Les fiches du fichier remplacent celles qui portent le même code. Ce qui a été ajouté depuis reste en place.</p><label>Fichier de sauvegarde<input type="file" id="sv-f" accept=".json,application/json"></label><label class="c"><input type="checkbox" id="sv-ok">Oui, remplacer les fiches actuelles par celles du fichier</label>${pied('Remettre')}`},
+cloud:{html:()=>`<h2>État du cloud</h2><p class="nua nuag" data-nua role="status"><i></i><span></span></p><p class="mut">Vérifié à ${NUA.a?new Date(NUA.a).toLocaleTimeString('fr-BE',{hour:'2-digit',minute:'2-digit'}):'…'}. Le cloud est l'endroit où sont gardées toutes les données.</p><p>${NUA.e==='ko'?(navigator.onLine===false?"Cet appareil n'a pas de connexion internet.":'Le cloud ne répond pas. Vérifie la connexion, puis recharge la page.')+" Rien de ce qui est déjà enregistré n'est perdu.":NUA.e==='ok'?'Ce que tu encodes est enregistré.':''}</p><div class="pied row"><button type="button" data-a="fermer">Fermer</button><button type="button" class="p" data-a="sonder">Vérifier maintenant</button></div>`},
+sauvegarde:{html:()=>`<h2>Remettre une sauvegarde</h2><p class="mut">Les fiches du fichier remplacent celles qui portent le même code. Ce qui a été ajouté depuis reste en place. Les changements faits sur ces fiches depuis la sauvegarde seront perdus.</p><label>Fichier de sauvegarde<input type="file" id="sv-f" accept=".json,application/json"></label><label class="c"><input type="checkbox" id="sv-ok">Oui, remplacer les fiches actuelles par celles du fichier</label>${pied('Remettre')}`,
   async ok(){const f=$('sv-f').files[0];oblig(f,'Choisis le fichier de sauvegarde.');let x;try{x=JSON.parse(await f.text())}catch{}oblig(x?.application==='CIPF produits et essais'&&x.donnees,"Ce fichier n'est pas une sauvegarde de cette application.");oblig(val('sv-ok'),'Coche la case pour confirmer.');
     let n=0;for(const col of Object.keys(D))for(const[id,d]of Object.entries(x.donnees[col]||{})){await ecrire(col+'/'+id,d);n++}
+    for(const[id,d]of Object.entries(x.donnees.fichiers||{}))await ecrire('fichiers/'+id,d);
     toast(`${n} fiches remises (sauvegarde du ${jr(txt(x.date).slice(0,10))})`)}},
 rouvrir:{html:a=>{const e=D.essais.get(a.e),k=clos(e,a.pas);return `<h2>Rouvrir la préparation ?</h2><p>${h(e.numero)}, ${h(nomStade(e,a.pas))} : clôturée ${k?leClos(k):''}.</p><p>Tu pourras de nouveau corriger les bouteilles. Il faudra ensuite la clôturer à nouveau.</p>${pied('Rouvrir')}`},
   async ok(a){await poserCloture(a,null);toast('Préparation rouverte')}},
@@ -1117,13 +1137,17 @@ const A={
   ann:v=>{S.ann=v;render()},notifiant:()=>ouvrir('notifiant'),ouvrir2:v=>{S.onglet='essais';A.ouvrir(v)},
   xNotif:()=>exporter(`CIPF_EN048_Notification_essais_non-GEP_${S.ann}.xlsx`,async()=>{if(!window.EN048)await charge('en048.js');
     return EXCEL.notification({...lsGet('notifiant',{}),date:auj()},notif(S.ann).L.map(t=>({essai:t.e.numero,type:t.p.nature,nom:t.p.nom,matiere:t.p.matiere,culture:t.culture,debut:t.debut,iu:t.p.agreation,lieu:t.e.lieu,q:Math.round(t.q*100)/1e5,u:t.p.unite==='ml'?'l':'kg',nb:t.nb||''})))}),
-  sauver:async()=>{try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
+  dossier:async()=>{try{const n=await window.CIPF.dossier.choisir();if(n)toast(`Dossier « ${n} » choisi`);render()}catch(e){toast(errTxt(e))}},
+  dossierNon:async()=>{await window.CIPF.dossier.oublier();render()},
+  remettre:()=>window.CIPF?window.CIPF.restaurer(m=>{toast(m);render()}):ouvrir('sauvegarde'),
+  sauver:async(v,b)=>{if(window.CIPF){if(b)b.disabled=true;toast('Préparation de la sauvegarde…');try{const m=await window.CIPF.sauver({dossier:v==='dossier'});lsSet('sauve',auj());render();toast(m)}catch(e){toast(errTxt(e))}if(b)b.disabled=false;return}try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
       oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');oblig(!file.length,'Des prélèvements ne sont pas encore enregistrés. Réessaie dans un instant.');
       toast('Préparation de la sauvegarde…');const T=Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]));
       T.fichiers=Object.fromEntries((await attendre(db.collection('fichiers').get(),120000)).docs.map(x=>[x.id,x.data()]));
       await dl.save({filename:`CIPF_sauvegarde_${auj()}.json`,data:JSON.stringify({application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
-      lsSet('sauve',auj());toast(`Sauvegarde faite : ${D.produits.size} produits, ${D.essais.size} essais, ${D.mouvements.size} mouvements`)}
+      lsSet('sauve',auj());render();toast(`Sauvegarde faite : ${D.produits.size} produits, ${D.essais.size} essais, ${D.mouvements.size} mouvements`)}
     catch(e){const m=e?.code==='declined'?'Téléchargement annulé':errTxt(e);if($('ferr'))$('ferr').textContent=m;toast(m)}},
+  cloud:()=>{ouvrir('cloud');montrerNuage()},sonder:async(v,b)=>{b.disabled=true;b.textContent='Vérification…';await sonderNuage();if(b.isConnected){ouvrir('cloud');montrerNuage()}},
   imprimer:()=>imprimer(),
   etiq:v=>ouvrir('etiq',v||''),etqN:v=>{ETQ.P={};lsSet('planche',ETIQ.PL[v]?+v:v);$('etqB').innerHTML=btPl();majEtq()},planche:v=>ouvrir('planche',v||''),plSup:async(v,b)=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Confirmer la suppression';return}try{await ecrirePl(L=>L.filter(x=>x.id!==v));toast('Feuille supprimée');ouvrir('etiq','')}catch(e){toast(errTxt(e))}},etqP:v=>{if(ETQ.P[v])delete ETQ.P[v];else if(ETQ.c)ETQ.P[v]=ETQ.c;else{toast("Choisis d'abord le produit.");$('e-prod').focus();return}majEtq();document.querySelector(`[data-a=etqP][data-v="${v}"]`)?.focus()},
   etqT:()=>{const U=useEtq();for(let i=0;i<nbEtq();i++)if(!ETQ.P[i]&&!U[i])ETQ.P[i]=ETQ.c;majEtq()},etqV:()=>{ETQ.P={};poserUse({});majEtq()},
@@ -1138,7 +1162,7 @@ const geler=()=>{if(lecture())for(const x of $('main').querySelectorAll('input,s
 new MutationObserver(geler).observe($('main'),{childList:true,subtree:true});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;appui=false;if(lecture()&&!VUE.has(b.dataset.a)){pasEcrire();return}A[b.dataset.a]?.(b.dataset.v,b)});
 document.addEventListener('input',e=>{if(e.target.id==='cher'){S.cher=e.target.value;$('lst').innerHTML=lignesStock();etiq()}if(e.target.id==='cherl'){S.chl=e.target.value;$('lpb').innerHTML=lignesLp()}});
-$('qui').addEventListener('change',()=>{if($('qui').value==='+'){$('qui').value=lsGet('qui','');ouvrir('personne')}else if($('qui').value==='@'){$('qui').value=lsGet('qui','');window.CIPF?window.CIPF.menu():ouvrir('sauvegarde')}else lsSet('qui',$('qui').value)});
+$('qui').addEventListener('change',()=>{if($('qui').value==='+'){$('qui').value=lsGet('qui','');ouvrir('personne')}else if($('qui').value==='@'){$('qui').value=lsGet('qui','');window.CIPF?.menu()}else lsSet('qui',$('qui').value)});
 // date de sortie modifiée directement dans le cahier : enregistrée en quittant la case
 $('main').addEventListener('focusout',e=>{const c=e.target.dataset?.sortie;if(!c)return;const p=D.produits.get(c),v=e.target.value;attente=true;
   if(!p||v===sortieCahier(p))return;
@@ -1204,11 +1228,13 @@ async function start(d){
   clearTimeout(muet);
   // l'export Excel se prépare à part : il ne bloque pas l'affichage
   Promise.resolve(window.claude?.use?.('downloads')).then(x=>{dl=x||null},()=>{});
+  if(!equipe)sonderNuage();
   if(!db){etat("Base de données indisponible. Recharge l'application en étant connecté.");return}
   const cols=Object.keys(D),lent=setTimeout(()=>etat('Les données ne répondent pas encore. Vérifie la connexion.'),10000);
   const cache=new Set();
   for(const c of cols)db.collection(c).onSnapshot(s=>{
-    const garde=c==='essais'?[...enRoute.keys()].map(k=>D[c].get(k)).filter(Boolean):[];D[c].clear();for(const x of s.docs){const d=x.data();if(!d||c==='produits'&&!d.code||c==='essais'&&!d.numero)continue;D[c].set(x.id,{...d,id:x.id})} // une ligne incomplète ne bloque pas l'affichagefor(const e of garde)if(D[c].has(e.id))D[c].set(e.id,e);
+    const garde=c==='essais'?[...enRoute.keys()].map(k=>D[c].get(k)).filter(Boolean):[];D[c].clear();for(const x of s.docs){const d=x.data();if(!d||c==='produits'&&!d.code||c==='essais'&&!d.numero)continue;D[c].set(x.id,{...d,id:x.id})} // une ligne incomplète ne bloque pas l'affichage
+    for(const e of garde)if(D[c].has(e.id))D[c].set(e.id,e);
     s.metadata.fromCache?cache.add(c):cache.delete(c);if(!s.metadata.fromCache)pret[c]=1;
     if(cols.every(k=>pret[k])){clearTimeout(lent);etat(cache.size?'Hors connexion : les données affichées peuvent être anciennes.':'')}
     if(reprise&&cols.every(k=>pret[k])){const r=reprise;reprise=null;try{ouvrir(r.nom,r.arg,r.vals,r.id)}catch{}}

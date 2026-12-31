@@ -5,7 +5,7 @@ const cle=u=>{const x=new URL(u);x.search='';x.hash='';if(x.pathname.endsWith('/
 self.addEventListener('install',e=>{self.skipWaiting();
   e.waitUntil(caches.open(C).then(c=>Promise.all(F.map(async f=>{const u=new URL(f,self.registration.scope).href,r=await fetch(u,{cache:'no-cache'});if(!r.ok)throw Error(f);await c.put(cle(u),r)}))))});
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',e=>{const q=e.request,u=new URL(q.url);if(q.method!=='GET'||u.origin!==location.origin||!u.href.startsWith(self.registration.scope))return;
+self.addEventListener('fetch',e=>{const q=e.request,u=new URL(q.url);if(q.method!=='GET'||u.origin!==location.origin||/^\/(rest|auth|realtime)\//.test(u.pathname)||!u.href.startsWith(self.registration.scope))return;
   const k=cle(q.url),copie=()=>caches.open(C).then(c=>c.match(k));
   const reseau=fetch(q).then(async r=>{if(r.ok){const x=r.clone();e.waitUntil(caches.open(C).then(c=>c.put(k,x)))}return r});
   e.respondWith((async()=>{const m=await copie();if(!m)return reseau;
