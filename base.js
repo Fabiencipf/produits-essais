@@ -97,7 +97,7 @@ async function verifier(){
     boite(`<div class="bo">${LOGO}<p class="al">${error.code==='42P01'||error.code==='PGRST205'?"La base n'est pas encore installée : lance le script SQL dans Supabase.":'Les données ne répondent pas. Vérifie ta connexion internet.'}</p><button class="p" id="cx-r">Réessayer</button></div>`);$('cx-r').onclick=()=>{boite(`<div class="bo">${LOGO}<p>Connexion…</p></div>`);verifier()};return}
   if(!data?.actif){effacerCopie(session.user.email);boite(`<div class="bo">${LOGO}<p>Ton compte <b>${h(session.user.email)}</b> n'est pas encore activé. Demande à un administrateur de l'activer dans « Gérer les comptes ».</p><button class="p" id="cx-r">Réessayer</button><button id="cx-q">Se déconnecter</button></div>`);$('cx-r').onclick=()=>verifier();$('cx-q').onclick=sortir;return}
   if(!data.nom)return demanderNom(data);
-  moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu,sauver:o=>X.sauver(o),preparer:()=>X.preparer(),consulter:o=>X.consulter(o),dossier:dossierCIPF,restaurer:f=>X.restaurer(f)};
+  moi=data;window.CIPF={admin:data.admin,nom:data.nom,email:data.email,menu,sauver:o=>X.sauver(o),consulter:o=>X.consulter(o),dossier:dossierCIPF,restaurer:f=>X.restaurer(f)};
   if(localStorage.getItem('cipf:compte')!==data.id){localStorage.setItem('cipf:compte',data.id);localStorage.setItem('cipf:qui',JSON.stringify(data.nom))}
   await dossierPret;boutonSortie();cx.hidden=true;cx.innerHTML='';entre();
 }
@@ -224,9 +224,7 @@ const X={fermer:()=>fen.close(),menu,sortir,sonder:async b=>{b.disabled=true;b.t
     if(D)await permis(D);const{J,n,jour,bilan}=await lesDonnees();
     if(D){await deposer(D,`CIPF_sauvegarde_donnees_${jour}_${p2(n.getHours())}h${p2(n.getMinutes())}m${p2(n.getSeconds())}.json`,J);
       return`Données sauvegardées dans « ${D.name} » : ${bilan}`}
-    enregistrer(`CIPF_sauvegarde_donnees_${jour}.json`,J,'application/json');return`Sauvegarde téléchargée : ${bilan}`},
-  // téléphone, tablette : le partage d'Android refuse .json, le même contenu part donc en .txt
-  preparer:async()=>{const{J,n,jour}=await lesDonnees();return new File([J],`CIPF_sauvegarde_donnees_${jour}_${p2(n.getHours())}h${p2(n.getMinutes())}m${p2(n.getSeconds())}.txt`,{type:'text/plain'})},
+    enregistrer(`CIPF_sauvegarde_donnees_${jour}_${p2(n.getHours())}h${p2(n.getMinutes())}.json`,J,'application/json');return`Sauvegarde téléchargée : ${bilan}`},
   consulter:async o=>{const D=o?.dossier&&dossier;if(D)await permis(D);await Promise.all(COLS.map(relire));const n=new Date(),nom=`CIPF_copie_lecture_seule_${jourF(n)}.html`,J=await o.page(n,Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])])),'index.html');
     if(D){await deposer(D,nom,J);return`Copie en lecture seule enregistrée dans « ${D.name} »`}
     enregistrer(nom,J,'text/html');return'Copie en lecture seule téléchargée'},

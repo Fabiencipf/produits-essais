@@ -636,17 +636,15 @@ function vListings(){
 }
 // onglet Sauvegardes : le même pour les deux versions, ouvert à tous.
 // Deux fichiers à ne pas confondre : les données (à remettre dans l'application) et la copie en lecture seule (à ouvrir).
-let aEnvoyer=null; // fichier préparé, en attente d'un second appui
-const peutPartager=()=>{try{return!!window.CIPF?.preparer&&!!navigator.canShare?.({files:[new File(['x'],'x.txt',{type:'text/plain'})]})}catch{return false}};
 function vSauve(){
   const d=String(lsGet('sauve','')).slice(0,10),j=d?Math.round((new Date(auj())-new Date(d))/864e5):0,non=lecture()?'disabled':'',dos=window.CIPF?.dossier,nd=dos?.possible?dos.nom():'';
   const L=(t,x)=>`<div><dt>${t}</dt><dd>${x}</dd></div>`,B=(act,t,p)=>`<div class="row">${nd?`<button class="${p}" data-a="${act}" data-v="dossier" ${non}>${t}</button><button data-a="${act}" ${non}>Télécharger seulement</button>`:`<button class="${p}" data-a="${act}" ${non}>${t}</button>`}</div>`;
   const der=`<p class="${d&&j<=14?'mut':'al'}">${d?`Dernière sauvegarde depuis cet appareil : ${jr(d)}${j>14?`, il y a ${j} jours`:''}.`:'Aucune sauvegarde faite depuis cet appareil.'}</p>`;
-  // téléphone, tablette : seulement la sauvegarde des données, envoyée à l'application OneDrive
+  // Téléphone, tablette : seulement la sauvegarde des données. Le partage vers OneDrive n'ouvre que « Mes fichiers »,
+  // jamais les bibliothèques SharePoint : on télécharge donc, puis on charge le fichier depuis l'application OneDrive.
   if(MOBILE)return `<h1>Sauvegarder les données</h1>${non?'<p class="avis">Hors connexion, la sauvegarde n\'est pas disponible.</p>':''}
-  <section class="pan don">${peutPartager()?`<ol><li>Touche le bouton jaune.</li><li>Dans la liste, choisis <b>OneDrive</b>.</li><li>Choisis <b>Espace commun</b>, puis <b>Sauvegarde Stock produits GEP</b>, et valide.</li></ol>${der}
-  <div class="row"><button class="p" data-a="partager" ${non}>${aEnvoyer?'Fichier prêt : l\'envoyer vers OneDrive':'Sauvegarder sur SharePoint'}</button><button data-a="sauver" ${non}>Télécharger seulement</button></div>`
-  :`<p>Télécharge le fichier, puis ajoute-le au dossier partagé avec l'application OneDrive.${window.CIPF?'':' L\'envoi direct vers OneDrive marche seulement sur ton site GitHub.'}</p>${der}<div class="row"><button class="p" data-a="sauver" ${non}>Télécharger la sauvegarde</button></div>`}</section>
+  <section class="pan don"><h2>1. Ici</h2><p>Télécharge la sauvegarde sur cet appareil.</p>${der}<div class="row"><button class="p" data-a="sauver" ${non}>Télécharger la sauvegarde</button></div></section>
+  <section class="pan"><h2>2. Dans l'application OneDrive</h2><ol><li>Touche <b>Bibliothèques</b>, puis <b>Espace commun</b>.</li><li>Ouvre le dossier <b>Sauvegarde Stock produits GEP</b>.</li><li>Touche le <b>+</b>, puis charge un fichier.</li><li>Dans <b>Téléchargements</b>, choisis le fichier <b>CIPF_sauvegarde_donnees</b> le plus récent.</li><li>Vérifie qu'il apparaît dans le dossier.</li></ol><p class="mut">Pas dans « Mes fichiers » : tes collègues ne le verraient pas.</p></section>
   <p class="mut">Ce fichier ne se lit pas directement : il sert à récupérer les données en cas de problème. La copie en lecture seule et la remise d'une sauvegarde se font sur un ordinateur.</p>`;
   return `<h1>Sauvegardes</h1>${non?'<p class="avis">Hors connexion, les sauvegardes ne sont pas disponibles.</p>':''}
   <p>Il y a deux fichiers différents. L'un ne remplace pas l'autre.</p>
@@ -1172,16 +1170,11 @@ const A={
         await dl.save({filename:`CIPF_copie_lecture_seule_${auj()}.html`,data:await pageFigee(new Date(),Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))])),'modele.txt')});toast('Copie en lecture seule téléchargée')}
     }catch(e){console.warn('copie',e?.code||e);toast(e?.code==='declined'?'Téléchargement annulé':e?.code?"Claude n'a pas accepté ce fichier. Fais la copie depuis ton site GitHub.":errTxt(e))}b.disabled=false},
   remettre:()=>window.CIPF?window.CIPF.restaurer(m=>{toast(m);render()}):ouvrir('sauvegarde'),
-  // le partage exige un appui récent : si la préparation a été longue, le bouton demande un second appui
-  partager:async(v,b)=>{b.disabled=true;try{if(!aEnvoyer){toast('Préparation de la sauvegarde…');aEnvoyer=await window.CIPF.preparer();setTimeout(()=>{aEnvoyer=null},600000)}
-      await navigator.share({files:[aEnvoyer]});aEnvoyer=null;lsSet('sauve',auj());render();toast('Fichier transmis. Vérifie dans OneDrive qu\'il est bien arrivé.')}
-    catch(e){if(e?.name==='NotAllowedError'&&aEnvoyer){render();toast('Fichier prêt : touche encore une fois le bouton jaune.')}else{if(e?.name!=='AbortError')aEnvoyer=null;toast(e?.name==='AbortError'?'Envoi annulé.':e?.name?"L'envoi n'a pas marché. Touche « Télécharger seulement ».":errTxt(e));render()}}
-    b.disabled=false},
   sauver:async(v,b)=>{if(window.CIPF){if(b)b.disabled=true;toast('Préparation de la sauvegarde…');try{const m=await window.CIPF.sauver({dossier:v==='dossier'});lsSet('sauve',auj());render();toast(m)}catch(e){toast(errTxt(e))}if(b)b.disabled=false;return}try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
       oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');oblig(!file.length,'Des prélèvements ne sont pas encore enregistrés. Réessaie dans un instant.');
       toast('Préparation de la sauvegarde…');const T=Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]));
       T.fichiers=Object.fromEntries((await attendre(db.collection('fichiers').get(),120000)).docs.map(x=>[x.id,x.data()]));
-      await dl.save({filename:`CIPF_sauvegarde_donnees_${auj()}.json`,data:JSON.stringify({lisez_moi:"Sauvegarde des données : ce fichier ne se lit pas directement. Pour l'utiliser : application Produits et essais CIPF, onglet Sauvegardes, Remettre une sauvegarde des données.",application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
+      await dl.save({filename:`CIPF_sauvegarde_donnees_${auj()}_${(d=>p2(d.getHours())+'h'+p2(d.getMinutes()))(new Date())}.json`,data:JSON.stringify({lisez_moi:"Sauvegarde des données : ce fichier ne se lit pas directement. Pour l'utiliser : application Produits et essais CIPF, onglet Sauvegardes, Remettre une sauvegarde des données.",application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
       lsSet('sauve',auj());render();toast(`Sauvegarde faite : ${D.produits.size} produits, ${D.essais.size} essais, ${D.mouvements.size} mouvements`)}
     catch(e){const m=e?.code==='declined'?'Téléchargement annulé':errTxt(e);if($('ferr'))$('ferr').textContent=m;toast(m)}},
   cloud:()=>{ouvrir('cloud');montrerNuage()},sonder:async(v,b)=>{b.disabled=true;b.textContent='Vérification…';await sonderNuage();if(b.isConnected){ouvrir('cloud');montrerNuage()}},
