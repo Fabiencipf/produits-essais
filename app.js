@@ -12,7 +12,7 @@ const lsGet=(k,d)=>{try{return JSON.parse(localStorage.getItem('cipf:'+k))??d}ca
 const lsSet=(k,v)=>{try{localStorage.setItem('cipf:'+k,JSON.stringify(v))}catch{}};
 const TOX={GHS01:'Explosif',GHS02:'Inflammable',GHS03:'Comburant',GHS04:'Gaz sous pression',GHS05:'Corrosif',GHS06:'Toxique',GHS07:'Nocif, irritant',GHS08:'Danger pour la santé',GHS09:'Danger environnement'};
 
-let S={onglet:'essais',essai:null,pas:0,obj:null,annee:null,tri:'stock',cher:''};
+let S={onglet:'accueil',essai:null,pas:0,obj:null,annee:null,tri:'stock',cher:''};
 let db=null,dl=null,dlg=null,attente=false;
 const D={produits:new Map(),mouvements:new Map(),essais:new Map(),personnes:new Map(),commandes:new Map()};
 const pret={};
@@ -256,7 +256,7 @@ function render(){
   $('firmes').innerHTML=firmes().map(f=>`<option value="${h(f)}">`).join('');
   const lpA=$('lp'),posL=lpA&&[lpA.scrollLeft,lpA.scrollTop];
   const av=$('tab'),pos=av&&[av.dataset.v,av.scrollLeft,av.scrollTop];
-  $('main').innerHTML=S.onglet==='stock'?vStock():S.onglet==='cahier'?vCahier():S.onglet==='produits'?vProduits():S.onglet==='notif'?vNotif():S.onglet==='sauve'?vSauve():S.onglet==='commandes'?vCommandes():S.onglet==='prepa'||S.onglet==='perem'?vListings():essai()?vEssai():vEssais();
+  $('main').innerHTML=S.onglet==='accueil'?vAccueil():S.onglet==='stock'?vStock():S.onglet==='cahier'?vCahier():S.onglet==='produits'?vProduits():S.onglet==='notif'?vNotif():S.onglet==='sauve'?vSauve():S.onglet==='commandes'?vCommandes():S.onglet==='prepa'||S.onglet==='perem'?vListings():essai()?vEssai():vEssais();
   if(posL&&$('lp')){$('lp').scrollLeft=posL[0];$('lp').scrollTop=posL[1]}
   document.body.classList.toggle('large',!!$('lp'));document.body.classList.toggle('prep',!!$('tab'));ajuster();
   // le tableau garde sa position après chaque V
@@ -293,31 +293,91 @@ addEventListener('resize',ajuster);addEventListener('focusout',()=>setTimeout(aj
 const etiq=()=>document.querySelectorAll('.stack tbody tr').forEach(r=>{const H=r.closest('table').rows[0].cells;[...r.cells].forEach((c,i)=>c.dataset.l=H[i]?.textContent||'')});
 document.addEventListener('focusout',()=>setTimeout(()=>attente&&render(),0));
 
-// Sous-classes d'essais ; '' = pas encore classé
-const CLASSES=[['gep','Essais GEP'],['nongep','Essais non GEP'],['selvar','Sélectivité variété'],['autre','Autres essais']];
-const classeDe=e=>CLASSES.some(([k])=>k===e.classe)?e.classe:'';
-const optClasse=v=>`<option value="">À classer</option>`+CLASSES.map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('');
-// un nouvel essai prend la sous-classe ouverte à l'écran
-const classeNeuf=()=>CLASSES.some(([k])=>k===S.cl)?S.cl:'';
+// Trois classes de départ : herbicide, avec trois sous-classes, insecticide et autres, sans sous-classe. L'équipe peut en ajouter.
+// e.classe garde la clé la plus précise ; '' = pas encore classé.
+// Types ajoutés : {k clé, p classe parente ou '', t nom, gep}, gardés dans essais/_types (sans numéro : une version plus ancienne l'ignore)
+let TY=[];
+const lireTypes=d=>{TY=(d?.types||[]).filter(x=>x?.k&&x.t)};
+const ecrireTypes=fn=>verrou('_types',async()=>{const x=await attendre(db.doc('essais/_types').get()),L=fn(x.exists?x.data().types||[]:[]);await attendre(db.doc('essais/_types').set({types:L}));lireTypes({types:L})});
+const avecTypes=T=>{if(TY.length)T.essais._types={types:TY};return T};
+const HERB=[['gep','Essais GEP'],['nongep','Essais non GEP'],['selvar','Essais Sélectivité Variétés']],NHERB='Essai Herbicide';
+const ajoutes=p=>TY.filter(x=>x.p===p).map(x=>[x.k,x.t]),TETES=()=>[['herb',NHERB],['insect','Essai Insecticide'],...ajoutes(''),['autre','Autres essais']];
+const sous=k=>k==='herb'?[...HERB,...ajoutes('herb')]:k?ajoutes(k):[],leType=k=>TY.find(x=>x.k===k),parentDe=k=>HERB.some(([x])=>x===k)?'herb':leType(k)?.p||'';
+// toutes les classes qu'un essai peut porter, dans l'ordre de l'écran
+const classes=()=>TETES().flatMap(([k])=>[...(k==='herb'?[]:[k]),...sous(k).map(([x])=>x)]);
+const nomSeul=k=>TETES().find(([x])=>x===k)?.[1]||sous(parentDe(k)).find(([x])=>x===k)?.[1]||'À classer',nomClasse=k=>(k&&parentDe(k)?nomSeul(parentDe(k))+' : ':'')+nomSeul(k);
+const estGep=k=>k==='gep'||!!leType(k)?.gep;
+const classeDe=e=>e.classe&&classes().includes(e.classe)?e.classe:'';
+const optClasse=v=>{const o=(k,t)=>`<option value="${h(k)}" ${k===v?'selected':''}>${h(t)}</option>`;
+  return `<option value="">À classer</option>`+TETES().map(([k,t])=>{const L=sous(k);return L.length?`<optgroup label="${h(t)}">${L.map(([x,y])=>o(x,y)).join('')}${k==='herb'?'':o(k,t+', sans sous-classe')}</optgroup>`:o(k,t)}).join('')};
+// un nouvel essai prend la classe ouverte à l'écran
+const classeNeuf=()=>classes().includes(S.cl)?S.cl:'';
 // Archives : un essai d'une année passée quitte tout seul les essais en cours le 1er janvier. Rien n'est effacé.
 // e.archive : true = archivé à la main, false = gardé en cours à la main, sinon selon l'année du numéro (D-26-06 = 2026)
 const anEssai=e=>{const m=String(e.numero).match(/(?:^|\D)(\d{2})(?=-\d)/);if(m)return '20'+m[1];
   const d=mouv().filter(x=>!x.annule&&x.essaiId===e.id&&x.date).map(x=>x.date).sort()[0]||e.debut;return d?d.slice(0,4):auj().slice(0,4)};
 const archive=e=>e.archive??anEssai(e)<auj().slice(0,4),arcDe=e=>archive(e)?anEssai(e):null;
 const essaisVus=()=>[...D.essais.values()].filter(e=>arcDe(e)===(S.arc??null)).sort((a,b)=>ordre(a.numero,b.numero));
+// Page d'accueil : première page après la connexion, et derrière « Accueil » ou le logo
+const CHAMP=(()=>{ // parcelles d'essai en perspective, dessinées une seule fois
+  const V=[['#3f8f4f','#357f46'],['#8fbf4d','#7fb043'],['#f6c21c','#e9b212'],['#5aa557','#4c964b'],['#b9cf63','#a9c155'],['#2f7a45','#276b3b']],H=[64,80,101,130,170,224],X=(u,y)=>800+(u-800)*(y-20)/110,f=n=>n.toFixed(1);let s='';
+  for(let r=0;r<5;r++){const a=H[r]+(r?2+r*.8:0),b=H[r+1]-(1+r*.6);for(let c=-9;c<9;c++){const x0=800+c*150+9,x1=x0+132,[p,q]=V[(c*5+r*7+90)%6];if(X(x1,b)<-60||X(x0,b)>1660)continue;
+    s+=`<path fill="${p}" d="M${f(X(x0,a))} ${f(a)}L${f(X(x1,a))} ${f(a)}L${f(X(x1,b))} ${f(b)}L${f(X(x0,b))} ${f(b)}z"/>`;
+    for(let k=1;k<8;k+=2){const u=x0+k*132/8,v=u+132/8;s+=`<path fill="${q}" d="M${f(X(u,a))} ${f(a)}L${f(X(v,a))} ${f(a)}L${f(X(v,b))} ${f(b)}L${f(X(u,b))} ${f(b)}z"/>`}
+    if(r>1&&r<4){const x=X(x0+8,b),z=r*2.6;s+=`<path stroke="#6d5a3a" stroke-width="${f(z*.28)}" d="M${f(x)} ${f(b)}v-${f(z*2.6)}"/><path fill="#fff" d="M${f(x-z)} ${f(b-z*3.5)}h${f(z*2)}v${f(z*1.4)}h-${f(z*2)}z"/>`}}}
+  return `<svg viewBox="0 0 1600 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><circle cx="1010" cy="34" r="30" fill="#f6c21c"/><path fill="#b7d6ae" d="M0 52C180 14 330 22 520 44S900 30 1080 40 1420 8 1600 38V120H0z"/><path fill="#8dbd8c" d="M0 62C240 40 420 64 640 56S1120 46 1300 58 1500 50 1600 56V120H0z"/><path fill="#1b6536" d="M0 64c20-14 34-14 50-3 14-16 36-15 50 0 16-10 30-9 44 3zM1330 64c12-12 28-12 40-2 14-17 38-16 52 0 18-13 36-12 50 1 20-15 44-14 60 0 24-12 46-10 68 0v6h-270z"/><path fill="#d9c79a" d="M0 64H1600V220H0z"/>${s}</svg>`})();
+// Écran de bienvenue : une fois à l'ouverture, quelques secondes, avant la page d'accueil. Un appui ou une touche le passe.
+function bienvenue(){
+  if(window.CIPF?.fige||$('bv'))return;
+  const b=document.createElement('div');b.id='bv';b.setAttribute('role','status');
+  b.innerHTML=`<div><span><img src="${$('logo').src}" alt="CIPF"></span><p class="b1">Bienvenue</p><p class="b2">dans le gestionnaire des produits du CIPF</p></div>${CHAMP}`;
+  let fini=false;const fin=()=>{if(fini)return;fini=true;removeEventListener('keydown',fin);b.classList.add('fin');setTimeout(()=>b.remove(),350)};
+  b.addEventListener('click',fin);addEventListener('keydown',fin);document.body.append(b);setTimeout(fin,3000);
+}
+function vAccueil(){
+  const tout=Object.keys(D).every(k=>pret[k]),non=lecture(),n=new Date(),qui=nom(),pl=(k,a,b)=>`${k} ${k>1?b:a}`;
+  const jour=n.toLocaleDateString('fr-BE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const E=[...D.essais.values()].filter(e=>!archive(e)),st=prods().filter(p=>!p.sortie&&reste(p)>0);
+  const I=(c,t,s,d)=>`<button data-a="${c}" class="${d[1]||''}"${d[2]!=null?` data-v="${d[2]}"`:''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d[0]}"/></svg><span><b>${t}</b>${s}</span></button>`;
+  const act=(non?[]:[I('onglet','Préparer un traitement','Choisir l\'essai et prélever les produits',['M9 3h6M10 3v6L4.500 18.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M7.500 15h9','p','essais']),I('reception','Nouvelle réception','Inscrire un produit qui vient d\'arriver',['M12 3v10M8 9l4 4 4-4M4 13v7h16v-7'])])
+    .concat(non?[I('onglet','Essais','Consulter les essais',['M9 3h6M10 3v6L4.500 18.500A1.700 1.700 0 0 0 6 21h12a1.700 1.700 0 0 0 1.500-2.500L14 9V3M7.500 15h9','p','essais'])]:[],I('onglet','Stock','Voir ce qui reste dans chaque bidon',['M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8','','stock']),non?[]:[I('etiq','Étiquettes','Étiqueter une bouteille ou un bidon',['M3 12V4h8l10 10-8 7zM7.500 8h.01'])]);
+  // ce qui demande une action, seulement s'il y a quelque chose à dire
+  const A=[];if(tout){
+    const pe=peremptions().filter(x=>!x.fini&&x.n!=null),p0=pe.filter(x=>x.n<=0).length,p1=pe.filter(x=>x.n>0&&x.n<=60).length,inc=st.filter(incomplet).length+prods().filter(p=>!p.sortie&&p.vol==null).filter(p=>!st.includes(p)).length,cm=[...D.commandes.values()].filter(c=>recus(c).length<c.nb).length,sv=String(lsGet('sauve','')).slice(0,10),sj=sv?Math.round((new Date(auj())-new Date(sv))/864e5):null;
+    if(p0)A.push(['perem',pl(p0,'produit périmé encore en stock','produits périmés encore en stock'),1]);
+    if(p1)A.push(['perem',pl(p1,'produit arrive','produits arrivent')+' à péremption dans les 60 jours']);
+    if(inc)A.push(['stock',pl(inc,'fiche de stockage à compléter','fiches de stockage à compléter')]);
+    if(cm)A.push(['commandes',pl(cm,'commande attendue','commandes attendues')]);
+    if(!non&&(sj==null||sj>14))A.push(['sauve',sj==null?'Aucune sauvegarde faite depuis cet appareil':`Dernière sauvegarde depuis cet appareil : il y a ${sj} jours`])}
+  // les derniers essais où un produit a été prélevé, avec leur stade le plus récent
+  const der=new Map();for(const m of mouv())if(!m.annule&&m.essaiId&&m.prises?.length){const a=der.get(m.essaiId);if(!a||(m.date||'')+String(m.seq||0).padStart(7,'0')>a.k)der.set(m.essaiId,{k:(m.date||'')+String(m.seq||0).padStart(7,'0'),d:m.date,pas:m.passage||0})}
+  const R=E.filter(e=>der.has(e.id)).sort((a,b)=>der.get(b.id).k.localeCompare(der.get(a.id).k)).slice(0,4);
+  const ligne=e=>{const{pas,d}=der.get(e.id),t=e.objets.filter(o=>etapes(e,o)[pas]).length,f=passage(e,pas).prets.length,c=clos(e,pas);
+    return `<li><button data-a="versEssai" data-v="${h(e.id)}/${pas}"><span><b>${h(e.numero)}</b> ${h(nomStade(e,pas))}</span><span class="${c?'okv':'mut'}">${c?'✓ Clôturé':`${f} / ${t} objets préparés`}, le ${jr(d)}</span></button></li>`};
+  return `<section class="acc"><div><h1>${n.getHours()>=18||n.getHours()<4?'Bonsoir':'Bonjour'}${qui?`,<br>${h(qui)}`:''}</h1><p>${jour[0].toUpperCase()+jour.slice(1)}</p>${tout?`<p class="acn">${E.length?pl(E.length,'essai','essais'):'Aucun essai'} en cours, ${st.length?pl(st.length,'produit','produits'):'aucun produit'} en stock</p>`:''}</div>${CHAMP}</section>
+  <section class="acb" aria-label="Actions principales">${act.join('')}</section>
+  ${tout?`<div class="acd"><section><h2>À surveiller</h2>${A.length?`<ul>${A.map(([o,t,r])=>`<li><button data-a="onglet" data-v="${o}"><span class="${r?'al':''}">${t}</span></button></li>`).join('')}</ul>`:'<p class="mut">Rien à signaler.</p>'}</section>
+  <section><h2>Derniers essais préparés</h2>${R.length?`<ul>${R.map(ligne).join('')}</ul>`:`<p class="mut">${E.length?'Aucune préparation pour l\'instant.':'Aucun essai en cours. Ceux des années passées sont dans les archives, en bas de la page Essais.'}</p>`}</section></div>`:''}`;
+}
 function vEssais(){
   const Ar=new Map();for(const e of D.essais.values()){const a=arcDe(e);if(a)Ar.set(a,(Ar.get(a)||0)+1)}
   if(S.arc&&!Ar.has(S.arc))S.arc=null;
-  const L=essaisVus(),G=new Map([...CLASSES.map(([k])=>[k,[]]),['',[]]]);for(const e of L)G.get(classeDe(e)).push(e);
-  if(S.cl===''&&!G.get('').length)S.cl=null;
-  const T=[...CLASSES,...(G.get('').length?[['','À classer']]:[])],nb=n=>`${n||'Aucun'} essai${n>1?'s':''}`,M=S.cl!=null&&G.get(S.cl);
-  const tete=(t,dos)=>`<div class="row sp"><div>${dos}<h1>${t}</h1></div><div class="row">${L.length&&admin()?'<button class="r" data-a="choixSuppr">Supprimer un essai</button>':''}${S.arc?'':'<button data-a="essaiNeuf">Encoder à la main</button><button class="p" data-a="import" data-v="essai">Importer un protocole Excel</button>'}</div></div>`;
+  const L=essaisVus(),G=new Map([...classes(),''].map(k=>[k,[]]));for(const e of L)G.get(classeDe(e)).push(e);
+  if(S.cl===''&&!G.get('').length||S.cl&&S.cl!=='herb'&&!G.has(S.cl))S.cl=null;
+  // groupe : une classe qui a des sous-classes ; ses essais restés sans sous-classe s'affichent dessous
+  const grp=S.cl&&sous(S.cl).length,nbC=k=>(G.get(k)?.length||0)+(k?sous(k).reduce((t,[x])=>t+G.get(x).length,0):0),T=grp?sous(S.cl):[...TETES(),...(G.get('').length?[['','À classer']]:[])],nb=n=>`${n||'Aucun'} essai${n>1?'s':''}`,M=S.cl!=null?G.get(S.cl)||[]:[],arcT=S.arc?', archives '+S.arc:'',ecr=!S.arc&&!lecture();
+  const plusT=p=>ecr?`<button class="carte plusT" data-a="typeNeuf" data-v="${h(p)}">+ Ajouter un type d'essai</button>`:'',modT=leType(S.cl)&&ecr?`<button data-a="typeMod" data-v="${h(S.cl)}">Modifier ce type</button>`:'';
+  const tete=(t,dos)=>`<div class="row sp"><div>${dos}<h1>${t}</h1></div><div class="row">${L.length&&admin()?'<button class="r" data-a="choixSuppr">Supprimer un essai</button>':''}${modT}${S.arc?'':'<button data-a="essaiNeuf">Encoder à la main</button><button class="p" data-a="import" data-v="essai">Importer un protocole Excel</button>'}</div></div>`;
   const arcs=S.arc?'':`<section class="arcs"><h2>Archives</h2>${Ar.size?`<div class="row">${[...Ar].sort().reverse().map(([a,n])=>`<button data-a="arc" data-v="${a}">Essais ${a} <span>(${n})</span></button>`).join('')}</div>`:''}<p class="mut">Le 1er janvier, les essais de l'année écoulée se rangent ici tout seuls. Le stock, les préparations et les notifications gardent toutes leurs données.</p>${(F=>F.length?`<div class="row" style="margin-top:12px"><span>Feuilles Excel gardées : <b style="opacity:1">${F.length} fichier${F.length>1?'s':''}, ${poids(F.reduce((t,f)=>t+poidsXl(f.xl),0))}</b></span>${admin()?'<button data-a="xlOter">Enlever des fichiers Excel</button>':''}</div>`:'')(fichiersXl())}</section>`;
-  if(!M)return tete(S.arc?`Essais archivés ${S.arc}`:'Essais',S.arc?'<button class="ret" data-a="arc" data-v="">Essais en cours</button>':'')+`<div class="g2">${T.map(([k,t])=>`<button class="carte type${k?'':' reste'}" data-a="classe" data-v="${k}"><strong>${t}</strong><span>${nb(G.get(k).length)}</span></button>`).join('')}</div>`+arcs;
   const carte=e=>{const b=`<button class="carte" data-a="ouvrir" data-v="${h(e.id)}"><strong>${h(e.numero)}</strong>${h(e.protocole)}<br><span class="mut">${h(e.lieu)}</span><br>${lesStades(e).map(i=>{const t=e.objets.filter(o=>etapes(e,o)[i]).length,f=passage(e,i).prets.length;return `<b>${h(nomStade(e,i))}</b> : ${clos(e,i)?`<b class="okv">✓ clôturée le ${jr(clos(e,i).date)}</b>`:`${f} / ${t} objets préparés`}${part(e,i)?` <b class="mi">${nf.format(part(e,i).v)} % ${part(e,i).de}</b>`:''}`}).join('<br>')}</button>`;
-    return `<div class="acl">${b}${S.cl?'':`<label>Sous-classe<select data-classe="${h(e.id)}">${optClasse('')}</select></label>`}<button class="arb" data-a="${S.arc?'desarchiver':'archiver'}" data-v="${h(e.id)}" aria-label="${S.arc?'Remettre en cours':'Archiver'} ${h(e.numero)}">${S.arc?'Remettre en cours':'Archiver'}</button></div>`};
-  return tete(`${T.find(([k])=>k===S.cl)[1]}${S.arc?', archives '+S.arc:''} <span class="mut">(${M.length})</span>`,'<button class="ret" data-a="types">Tous les types</button>')+`<div class="seg typs">${T.map(([k,t])=>`<button data-a="classe" data-v="${k}" aria-pressed="${k===S.cl}">${t} <span>${G.get(k).length}</span></button>`).join('')}</div>`+
-    (M.length?`<div class="g2">${M.map(carte).join('')}</div>`:`<div class="vide"><p>Aucun essai de ce type pour l'instant.</p></div>`);
+    return `<div class="acl">${b}${S.cl?'':`<label>Classe<select data-classe="${h(e.id)}">${optClasse('')}</select></label>`}<button class="arb" data-a="${S.arc?'desarchiver':'archiver'}" data-v="${h(e.id)}" aria-label="${S.arc?'Remettre en cours':'Archiver'} ${h(e.numero)}">${S.arc?'Remettre en cours':'Archiver'}</button></div>`};
+  const grille=`<div class="g2">${T.map(([k,t])=>`<button class="carte type${k?'':' reste'}" data-a="classe" data-v="${h(k)}"><strong>${h(t)}</strong><span>${nb(nbC(k))}</span></button>`).join('')}${plusT(S.cl||'')}</div>`,toutes='<button class="ret" data-a="types">Toutes les classes</button>';
+  if(S.cl==null)return tete(S.arc?`Essais archivés ${S.arc}`:'Essais',S.arc?'<button class="ret" data-a="arc" data-v="">Essais en cours</button>':'')+grille+arcs;
+  const cartes=`<div class="g2">${M.map(carte).join('')}</div>`;
+  if(grp)return tete(h(nomSeul(S.cl))+arcT,toutes)+grille+(M.length?`<h2>Sans sous-classe (${M.length})</h2>${cartes}`:'');
+  const pa=parentDe(S.cl);
+  return tete(`${h(nomClasse(S.cl))}${arcT} <span class="mut">(${M.length})</span>`,pa?`<button class="ret" data-a="classe" data-v="${h(pa)}">${h(nomSeul(pa))}</button>`:toutes)+(pa?`<div class="seg typs">${sous(pa).map(([k,t])=>`<button data-a="classe" data-v="${h(k)}" aria-pressed="${k===S.cl}">${h(t)} <span>${G.get(k).length}</span></button>`).join('')}</div>`:'')+
+    (M.length?cartes:`<div class="vide"><p>Aucun essai dans cette classe pour l'instant.</p></div>`)+(leType(S.cl)&&!pa&&ecr?`<div class="g2">${plusT(S.cl).replace("un type d'essai","une sous-classe")}</div>`:'');
 }
 // même nom, ou même premier mot (Samson / Samson extra 60OD)
 const proche=(a,b)=>cle(a)===cle(b)||cle(a).split(/[ -]/)[0]===cle(b).split(/[ -]/)[0];
@@ -389,7 +449,7 @@ function vEssai(){
   const pdM=cols.filter(c=>c.pd?.on&&!c.pd.ok).length;
   const fe=firmeEssai(e),fk=cle(fe),deE=x=>fk&&cle(x.firme)===fk;
   const bO=S.bOuv??!regle,pO=S.pOuv??(manque>0||pdM>0);
-  const TETE=`<div class="row naviE"><button class="ret" data-a="retour">${classeDe(e)?CLASSES.find(([k])=>k===classeDe(e))[1]:'À classer'}</button><button data-a="types">Tous les types</button><label class="allerE"><span>Autre essai</span><select id="aller">${[...CLASSES,['','À classer']].map(([k,t])=>{const L=essaisVus().filter(x=>classeDe(x)===k);return L.length?`<optgroup label="${t}">${L.map(x=>`<option value="${h(x.id)}"${x.id===e.id?' selected':''}>${h(x.numero)}${x.lieu?', '+h(x.lieu):''}</option>`).join('')}</optgroup>`:''}).join('')}</select></label></div><div class="row sp"><div><h1>${h(e.numero)}</h1><p>${h(e.protocole)}${e.lieu?', '+h(e.lieu):''}</p></div><div class="row" style="align-items:end"><label>Sous-classe<select data-classe="${h(e.id)}">${optClasse(classeDe(e))}</select></label><button data-a="essaiEdit">Modifier le protocole</button>${S.arc?'':'<button data-a="archiver">Archiver</button>'}</div></div>
+  const TETE=`<div class="row naviE"><button class="ret" data-a="retour">${h(nomClasse(classeDe(e)))}</button><button data-a="types">Toutes les classes</button><label class="allerE"><span>Autre essai</span><select id="aller">${[...classes(),''].map(k=>{const t=h(nomClasse(k));const L=essaisVus().filter(x=>classeDe(x)===k);return L.length?`<optgroup label="${t}">${L.map(x=>`<option value="${h(x.id)}"${x.id===e.id?' selected':''}>${h(x.numero)}${x.lieu?', '+h(x.lieu):''}</option>`).join('')}</optgroup>`:''}).join('')}</select></label></div><div class="row sp"><div><h1>${h(e.numero)}</h1><p>${h(e.protocole)}${e.lieu?', '+h(e.lieu):''}</p></div><div class="row" style="align-items:end"><label>Classe<select data-classe="${h(e.id)}">${optClasse(classeDe(e))}</select></label><button data-a="essaiEdit">Modifier le protocole</button>${S.arc?'':'<button data-a="archiver">Archiver</button>'}</div></div>
   ${S.arc?`<div class="avis row sp"><span><b>Essai archivé (${S.arc}).</b> Toutes ses données sont conservées.</span><button data-a="desarchiver">Remettre dans les essais en cours</button></div>`:''}
   <div class="seg">${st.map(i=>`<button data-a="pas" data-v="${i}" aria-pressed="${!S.xl&&i===pas}">${clos(e,i)?'✓ ':''}${h(nomStade(e,i))}</button>`).join('')}<button class="ox" data-a="xl" aria-pressed="${!!S.xl}">Feuille Excel</button></div>
 `;
@@ -578,7 +638,7 @@ function notif(an){
   for(const m of mouv()){if(m.annule||m.type!=='U'||!m.date?.startsWith(an))continue;
     const e=D.essais.get(m.essaiId)||parNum.get(cle(m.essai));
     for(const l of m.lignes||[]){const p=D.produits.get(l.code);if(!p||l.type==='E'||!(l.qty>0)||!m.essai&&!e)continue;
-      const k=e?classeDe(e):null;if(k==='gep')continue;
+      const k=e?classeDe(e):null;if(k&&estGep(k))continue;
       if(!p.statut){if(e)sansStatut.set(p.code,p);continue}
       if(!/non agréé/i.test(p.statut))continue;
       if(!e){inconnus.add(m.essai);continue}
@@ -597,7 +657,7 @@ function vNotif(){
   const mq=(v,p)=>v?h(v):`<button class="lien al" data-a="modProduit" data-v="${h(p.code)}">à compléter</button>`;
   return `<div class="row sp"><h1>Notification essais non-GEP</h1><div class="row"><button data-a="notifiant">Données du notifiant</button><button class="p" data-a="xNotif" ${L.length?'':'disabled'}>Formulaire EN048 en Excel</button></div></div>
   <div class="seg">${A.map(a=>`<button data-a="ann" data-v="${a}" aria-pressed="${a===S.ann}">${a}</button>`).join('')}</div>
-  <p class="mut">Produits non agréés prélevés en ${S.ann} dans les essais non GEP, sélectivité variété et autres essais. Les essais GEP n'y sont pas.</p>
+  <p class="mut">Produits non agréés prélevés en ${S.ann} dans tous les essais, sauf les essais GEP.</p>
   ${aClasser.length?`<div class="avis"><b>Essais à classer, pas encore repris :</b> ${aClasser.map(e=>`<button class="lien" data-a="ouvrir2" data-v="${h(e.id)}">${h(e.numero)}</button>`).join(', ')}</div>`:''}
   ${sansStatut.length?`<div class="avis"><b>Produits sans statut, pas encore repris :</b> ${sansStatut.map(p=>`<button class="lien" data-a="modProduit" data-v="${h(p.code)}">${h(p.nom)} (${h(p.code)})</button>`).join(', ')}</div>`:''}
   ${inconnus.length?`<div class="avis"><b>N° d'essai absents de l'application, pas repris :</b> ${inconnus.map(h).join(', ')}</div>`:''}
@@ -908,7 +968,7 @@ suppr:{html:c=>{const p=D.produits.get(c),n=mouv().filter(m=>!m.annule&&m.lignes
     toast(`${p.nom} (${c}) supprimé`)}},
 personne:{html:()=>`<h2>Personnel</h2><p class="mut">Ces noms sont proposés partout où il faut indiquer une personne.</p>${[...D.personnes.values()].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')).map(p=>`<div class="row sp lp"><b>${h(p.nom)}</b><button type="button" class="r" data-a="moinsP" data-v="${h(p.id)}">Retirer</button></div>`).join('')}${ch('f-n','Ajouter une personne (nom et initiale du prénom)','','autocomplete="off"')}${pied('Ajouter')}`,
   async ok(){const n=val('f-n');oblig(n,'Indique un nom.');oblig(!noms().some(x=>cle(x)===cle(n)),`${n} est déjà dans la liste.`);await ecrire(idPers(n),{nom:n});if(!nom())lsSet('qui',n);D.personnes.set(idPers(n).slice(10),{nom:n,id:idPers(n).slice(10)});toast(`${n} ajouté à la liste`);return()=>ouvrir('personne')}},
-essaiEdit:{html:a=>{const e=a.e;return `<h2>${a.id?'Modifier le protocole':'Nouvel essai'}</h2>${a.id&&mouv().some(m=>m.essaiId===a.id&&!m.annule)?'<p class="al">Des produits sont déjà prélevés : leurs quantités enregistrées ne changeront pas.</p>':''}<div class="g2">${ch('e-numero',"N° d'essai *",e.numero)}${ch('e-protocole','Protocole',e.protocole)}${ch('e-lieu','Localisation',e.lieu)}${ch('e-culture','Culture',e.culture)}${ch('e-firme',"Firme de l'essai",firmeEssai(e),'list="firmes" autocomplete="off"')}<label>Sous-classe<select id="e-classe">${optClasse(e.classe??(a.id?'':classeNeuf()))}</select></label></div>
+essaiEdit:{html:a=>{const e=a.e;return `<h2>${a.id?'Modifier le protocole':'Nouvel essai'}</h2>${a.id&&mouv().some(m=>m.essaiId===a.id&&!m.annule)?'<p class="al">Des produits sont déjà prélevés : leurs quantités enregistrées ne changeront pas.</p>':''}<div class="g2">${ch('e-numero',"N° d'essai *",e.numero)}${ch('e-protocole','Protocole',e.protocole)}${ch('e-lieu','Localisation',e.lieu)}${ch('e-culture','Culture',e.culture)}${ch('e-firme',"Firme de l'essai",firmeEssai(e),'list="firmes" autocomplete="off"')}<label>Classe<select id="e-classe">${optClasse(e.classe??(a.id?'':classeNeuf()))}</select></label></div>
   <p class="mut">Sépare les produits par « + » et les stades par « puis », comme dans vos protocoles.</p>${lignesIgn(a.ign)}<div class="lo lot"><span>N° objet</span><span>Traitement</span><span>Dosage</span><span>Stade</span><span></span></div><div id="lo" style="display:grid;gap:12px">${e.objets.map(ligneO).join('')}</div><div><button type="button" data-a="plusO">Ajouter un objet</button></div><p>${e.plan?.length?`Plan repris du fichier : ${new Set(e.plan.map(p=>p.b)).size} blocs.`:'Pas de plan de parcelles.'}</p>${pied('Enregistrer')}`},
   async ok(a){const O=[...$('lo').children].map(r=>{const[n,t,d,s]=[...r.querySelectorAll('input,textarea')].map(x=>x.value.trim());return{n:num(n),t,d,s}}).filter(o=>o.t);
     oblig(val('e-numero'),"Indique le n° d'essai.");oblig(O.length,'Ajoute au moins un objet.');oblig(O.every(o=>Number.isInteger(o.n)&&o.n>=0),"Chaque objet doit avoir un numéro.");oblig(new Set(O.map(o=>o.n)).size===O.length,'Deux objets portent le même numéro.');
@@ -918,6 +978,14 @@ essaiEdit:{html:a=>{const e=a.e;return `<h2>${a.id?'Modifier le protocole':'Nouv
     const xl=await deposer(a.e.xl),avx=D.essais.get(a.id)?.xl;
     const N={...(xl?{xl}:{}),numero:val('e-numero'),protocole:val('e-protocole'),lieu:val('e-lieu'),culture:val('e-culture'),firme:val('e-firme'),classe:val('e-classe'),objets:O,plan:e2(a)};
     if(a.id){await finiE(id);await modifier('essais',id,y=>({...y,...N}))}else await ecrire('essais/'+id,{...x,...N});if(avx&&xl&&avx.id!==xl.id)await purger(avx);S.xl=false;S.onglet='essais';S.essai=id;toast('Essai enregistré')}},
+typeE:{html:a=>{const x=a.k&&leType(a.k),p=x?x.p:a.p,g=x?(x.gep?'1':'0'):'',n=x?[...D.essais.values()].filter(e=>e.classe===x.k).length:0,ss=x?sous(x.k).length:0;
+  return `<h2>${x?'Modifier ce type d\'essai':p?'Ajouter une sous-classe':'Ajouter un type d\'essai'}</h2>${p?`<p>Dans <b>${h(nomSeul(p))}</b></p>`:''}${ch('t-nom','Nom *',x?.t||'',`placeholder="${p?'Par exemple : Essais Démonstration':'Par exemple : Essai Fongicide'}" autocomplete="off" maxlength="60"`)}
+  <label>Ces essais sont-ils GEP ? *<select id="t-gep"><option value="">Choisis</option>${[['1','Oui, essais GEP'],['0','Non']].map(([v,t])=>`<option value="${v}"${v===g?' selected':''}>${t}</option>`).join('')}</select></label><p class="mut">Si non, leurs produits non agréés seront repris dans la notification essais non-GEP.</p>${x&&(n||ss)?`<p class="mut">Ce type ne peut pas être supprimé : il contient ${[n?`${n} essai${n>1?'s':''}, archives comprises`:'',ss?`${ss} sous-classe${ss>1?'s':''}`:''].filter(Boolean).join(' et ')}.</p>`:''}${pied(x?'Enregistrer':'Ajouter',x&&!n&&!ss?`<button type="button" class="r" data-a="typeSup" data-v="${h(x.k)}">Supprimer</button>`:'')}`},
+  async ok(a){const t=val('t-nom'),g=val('t-gep'),x=a.k&&leType(a.k),p=x?x.p:a.p;oblig(t,'Indique le nom.');oblig(g,'Indique si ces essais sont GEP.');
+    oblig(!(p?sous(p):TETES()).some(([k,n])=>k!==a.k&&cle(n)===cle(t)),`« ${t} » existe déjà.`);
+    await ecrireTypes(L=>{if(a.k){oblig(L.some(y=>y.k===a.k),"Ce type a été supprimé par quelqu'un d'autre.");return L.map(y=>y.k===a.k?{...y,t,gep:g==='1'}:y)}
+      oblig(!L.some(y=>y.p===p&&cle(y.t)===cle(t)),`« ${t} » vient d'être ajouté par quelqu'un d'autre.`);return[...L,{k:'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),p,t,gep:g==='1'}]});
+    toast(a.k?'Type modifié':`« ${t} » ajouté`)}},
 choixSuppr:{html:()=>`<h2>Quel essai supprimer ?</h2><p>La suppression sert aux erreurs et aux tests. Pour un essai terminé, utilise plutôt « Archiver » : rien n'est perdu.</p>${essaisVus().map(e=>`<button type="button" class="carte" data-a="essaiSuppr" data-v="${h(e.id)}"><strong>${h(e.numero)}</strong>${h(e.protocole)}${e.lieu?', '+h(e.lieu):''}</button>`).join('')}${pied('')}`},
 xlOter:{html:id=>{const F=fichiersXl().filter(f=>!id||f.xl.id===id),an=[...new Set(F.map(f=>f.an))];if(!F.length)return `<h2>Fichiers Excel</h2><p>Aucun fichier Excel n'est gardé.</p>${pied('')}`;
   return `<h2>${id?'Enlever ce fichier Excel ?':'Quels fichiers Excel enlever ?'}</h2><p>Seul le fichier d'origine est effacé. L'essai garde son protocole, son plan, ses doses et ses prélèvements. Le stock ne change pas.</p>
@@ -975,7 +1043,7 @@ feuilles:{html:L=>{const B=L.filter(x=>x.e),N=L.filter(x=>!x.e),lib=B.filter(x=>
     const xo=await deposer(C[0].e.xl),avx=[];for(const x of C)if(!xo)delete x.e.xl;
     const M=await frais('essais');let maj=0;for(const[i,x]of C.entries()){const a=M.get(I[i]);if(a){maj++;if(xo&&a.xl&&a.xl.id!==xo.id)avx.push(a.xl);await modifier('essais',a.id,y=>({...y,...x.e}))}else await ecrire('essais/'+I[i],{...x.e,classe:classeNeuf()})}
     for(const v of avx)await purger(v);
-    S.onglet='essais';S.essai=null;toast([C.length-maj?`${C.length-maj} essai${C.length-maj>1?'s':''} importé${C.length-maj>1?'s':''}`:'',maj?`${maj} mis à jour`:''].filter(Boolean).join(', '))}},
+    S.onglet='essais';S.essai=null;if(S.cl==='herb')S.cl=null;toast([C.length-maj?`${C.length-maj} essai${C.length-maj>1?'s':''} importé${C.length-maj>1?'s':''}`:'',maj?`${maj} mis à jour`:''].filter(Boolean).join(', '))}},
 fiches:{html:L=>`<h2>Fiches trouvées</h2><p>Vérifie l'unité, surtout pour les solides.</p><table class="stack"><thead><tr><th>Produit</th><th>Code</th><th>Reçu</th><th>Unité</th><th>Mouvements</th></tr></thead><tbody>${L.map((f,i)=>f.err?`<tr><td>${h(f.nom)}</td><td class="al" colspan="4">${h(f.err)}, ignoré</td></tr>`:`<tr><td>${h(f.p.nom)}</td><td>${h(f.p.code)}</td><td>${jr(f.p.date)}, ${nf.format(f.p.vol)}</td><td>${D.produits.has(f.p.code)?'<span class="mut">déjà présent, ignoré</span>':`<select id="u-${i}" aria-label="Unité de ${h(f.p.nom)}"><option ${f.p.unite==='ml'?'selected':''}>ml</option><option ${f.p.unite==='g'?'selected':''}>g</option></select>`}</td><td>${f.mv.length}</td></tr>`).join('')}</tbody></table>${pied('Importer')}`,
   async ok(L){let n=0;for(const[i,f]of L.entries()){if(f.err||!$('u-'+i))continue;
     const c=f.p.code,base=Date.parse(f.p.date);let r=f.p.vol,sortie;
@@ -1138,6 +1206,9 @@ const A={
   prod:v=>{S.prod=v;render();montrer()},voirTab:()=>{montrer();$('tab').scrollIntoView({block:'start'})},
   suiv:()=>{const C=passage(essai(),S.pas).cols,k=C.findIndex(c=>c.c===S.prod),O=[...C.slice(k+1),...C.slice(0,k)];S.prod=(O.find(c=>c.fait<c.n)||O[0]).c;render();if($('tab').classList.contains('serre')){montrer();A.voirTab()}},
   decoupe:()=>{const e=essai(),R=CALC.blocs(e.plan,e.objets.map(o=>o.n),e.decoupe),w=R.choix[(R.choix.indexOf(R.w)+1)%R.choix.length];majEssai(x=>({...x,decoupe:w}));render()},
+  typeNeuf:v=>ouvrir('typeE',{p:v||''}),typeMod:v=>ouvrir('typeE',{k:v}),
+  typeSup:async(v,b)=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Confirmer la suppression';return}b.disabled=true;
+    try{const M=await frais('essais');oblig(![...M.values()].some(e=>e?.classe===v),'Un essai vient d\'être rangé dans ce type. Il ne peut plus être supprimé.');const p=parentDe(v);await ecrireTypes(L=>{oblig(!L.some(x=>x.p===v),'Ce type contient une sous-classe.');return L.filter(x=>x.k!==v)});S.cl=p||null;fermer();toast('Type supprimé')}catch(e){b.disabled=false;$('ferr').textContent=errTxt(e)}},
   choixSuppr:()=>ouvrir('choixSuppr'),essaiSuppr:v=>ouvrir('essaiSuppr',v),
   rendre:v=>{const[o,b,...c]=v.split('/');noter({e:S.essai,pas:S.pas,c:c.join('/'),o:+o,b:+b,op:'-'});render()},
   moinsP:async(v,b)=>{const p=D.personnes.get(v);if(!p)return;b.disabled=true;try{await attendre(db.doc('personnes/'+v).delete());D.personnes.delete(v);if(lsGet('qui','')===p.nom)lsSet('qui','');toast(`${p.nom} retiré de la liste. Les fiches déjà remplies gardent son nom.`);ouvrir('personne')}catch(e){b.disabled=false;$('ferr').textContent=errTxt(e)}},
@@ -1167,12 +1238,12 @@ const A={
   consulter:async(v,b)=>{b.disabled=true;toast('Préparation de la copie…');try{
       if(window.CIPF)toast(await window.CIPF.consulter({dossier:v==='dossier',page:pageFigee}));
       else{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');
-        await dl.save({filename:`CIPF_copie_lecture_seule_${auj()}.html`,data:await pageFigee(new Date(),Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))])),'modele.txt')});toast('Copie en lecture seule téléchargée')}
+        await dl.save({filename:`CIPF_copie_lecture_seule_${auj()}.html`,data:await pageFigee(new Date(),avecTypes(Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]))),'modele.txt')});toast('Copie en lecture seule téléchargée')}
     }catch(e){console.warn('copie',e?.code||e);toast(e?.code==='declined'?'Téléchargement annulé':e?.code?"Claude n'a pas accepté ce fichier. Fais la copie depuis ton site GitHub.":errTxt(e))}b.disabled=false},
   remettre:()=>window.CIPF?window.CIPF.restaurer(m=>{toast(m);render()}):ouvrir('sauvegarde'),
   sauver:async(v,b)=>{if(window.CIPF){if(b)b.disabled=true;toast('Préparation de la sauvegarde…');try{const m=await window.CIPF.sauver({dossier:v==='dossier'});lsSet('sauve',auj());render();toast(m)}catch(e){toast(errTxt(e))}if(b)b.disabled=false;return}try{if(!dl)throw{msg:"Le téléchargement n'est pas disponible dans cette vue. Ouvre l'application dans un navigateur."};
       oblig(Object.keys(D).every(k=>pret[k]),'Attends la fin du chargement des données.');oblig(!file.length,'Des prélèvements ne sont pas encore enregistrés. Réessaie dans un instant.');
-      toast('Préparation de la sauvegarde…');const T=Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))]));
+      toast('Préparation de la sauvegarde…');const T=avecTypes(Object.fromEntries(Object.keys(D).map(c=>[c,Object.fromEntries([...D[c]].map(([k,{id,...x}])=>[k,x]))])));
       T.fichiers=Object.fromEntries((await attendre(db.collection('fichiers').get(),120000)).docs.map(x=>[x.id,x.data()]));
       await dl.save({filename:`CIPF_sauvegarde_donnees_${auj()}_${(d=>p2(d.getHours())+'h'+p2(d.getMinutes()))(new Date())}.json`,data:JSON.stringify({lisez_moi:"Sauvegarde des données : ce fichier ne se lit pas directement. Pour l'utiliser : application Produits et essais CIPF, onglet Sauvegardes, Remettre une sauvegarde des données.",application:'CIPF produits et essais',date:new Date().toISOString(),donnees:T})});
       lsSet('sauve',auj());render();toast(`Sauvegarde faite : ${D.produits.size} produits, ${D.essais.size} essais, ${D.mouvements.size} mouvements`)}
@@ -1196,7 +1267,7 @@ const geler=()=>{if(lecture())for(const x of $('main').querySelectorAll('input,s
 new MutationObserver(geler).observe($('main'),{childList:true,subtree:true});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;appui=false;if(lecture()&&!VUE.has(b.dataset.a)){pasEcrire();return}A[b.dataset.a]?.(b.dataset.v,b)});
 document.addEventListener('input',e=>{if(e.target.id==='cher'){S.cher=e.target.value;$('lst').innerHTML=lignesStock();etiq()}if(e.target.id==='cherl'){S.chl=e.target.value;$('lpb').innerHTML=lignesLp()}});
-$('qui').addEventListener('change',()=>{if($('qui').value==='+'){$('qui').value=lsGet('qui','');ouvrir('personne')}else if($('qui').value==='@'){$('qui').value=lsGet('qui','');window.CIPF?.menu()}else lsSet('qui',$('qui').value)});
+$('qui').addEventListener('change',()=>{if($('qui').value==='+'){$('qui').value=lsGet('qui','');ouvrir('personne')}else if($('qui').value==='@'){$('qui').value=lsGet('qui','');window.CIPF?.menu()}else{lsSet('qui',$('qui').value);if(S.onglet==='accueil')render()}});
 // date de sortie modifiée directement dans le cahier : enregistrée en quittant la case
 $('main').addEventListener('focusout',e=>{const c=e.target.dataset?.sortie;if(!c)return;const p=D.produits.get(c),v=e.target.value;attente=true;
   if(!p||v===sortieCahier(p))return;
@@ -1258,7 +1329,9 @@ async function start(d){
   render();
   // Claude peut tarder ou refuser : on le dit, au lieu d'attendre sans fin (la version de l'équipe attend la connexion)
   const equipe=typeof SUPABASE_URL!=='undefined',muet=equipe?0:setTimeout(()=>etat("Claude ne donne pas accès aux données pour l'instant. Recharge toute la page (touche F5)."),8000);
+  if(!equipe&&!d)bienvenue();
   try{db=await window.claude?.use?.('db')||null}catch{db=null}
+  if(equipe)bienvenue(); // après l'e-mail et le mot de passe
   clearTimeout(muet);
   // l'export Excel se prépare à part : il ne bloque pas l'affichage
   Promise.resolve(window.claude?.use?.('downloads')).then(x=>{dl=x||null},()=>{});
@@ -1267,7 +1340,7 @@ async function start(d){
   const cols=Object.keys(D),lent=setTimeout(()=>etat('Les données ne répondent pas encore. Vérifie la connexion.'),10000);
   const cache=new Set();
   for(const c of cols)db.collection(c).onSnapshot(s=>{
-    const garde=c==='essais'?[...enRoute.keys()].map(k=>D[c].get(k)).filter(Boolean):[];D[c].clear();for(const x of s.docs){const d=x.data();if(!d||c==='produits'&&!d.code||c==='essais'&&!d.numero)continue;D[c].set(x.id,{...d,id:x.id})} // une ligne incomplète ne bloque pas l'affichage
+    const garde=c==='essais'?[...enRoute.keys()].map(k=>D[c].get(k)).filter(Boolean):[];D[c].clear();if(c==='essais')lireTypes(s.docs.find(x=>x.id==='_types')?.data());for(const x of s.docs){const d=x.data();if(!d||c==='produits'&&!d.code||c==='essais'&&!d.numero)continue;D[c].set(x.id,{...d,id:x.id})} // une ligne incomplète ne bloque pas l'affichage
     for(const e of garde)if(D[c].has(e.id))D[c].set(e.id,e);
     s.metadata.fromCache?cache.add(c):cache.delete(c);if(!s.metadata.fromCache)pret[c]=1;
     if(cols.every(k=>pret[k])){clearTimeout(lent);etat(cache.size?'Hors connexion : les données affichées peuvent être anciennes.':'')}

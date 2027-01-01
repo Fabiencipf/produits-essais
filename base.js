@@ -18,7 +18,7 @@ css.textContent=`#cx{position:fixed;inset:0;z-index:50;overflow:auto;display:gri
 #cx .nua{justify-content:center;font-size:16px;margin:0}#cx .nua[data-e=ko]{color:light-dark(#b3261e,#ff9d94)}#cx .nua[data-e=ko] i{background:#b3261e;box-shadow:0 0 0 3px #b3261e33}`;
 document.head.append(css);
 const cx=document.createElement('div');cx.id='cx';document.body.append(cx);
-const boite=c=>{cx.hidden=false;cx.innerHTML=c;cx.firstElementChild.insertAdjacentHTML('beforeend','<p class="mut" style="text-align:center;font-size:14px">Interface réalisée par F. Renard</p>');const i=cx.querySelector('img');if(i)i.src=window.IMG?.logo||''};
+const boite=c=>{cx.hidden=false;cx.innerHTML=c;cx.firstElementChild.insertAdjacentHTML('beforeend','<p class="mut" style="text-align:center;font-size:14px">© Interface réalisée par F. Renard</p>');const i=cx.querySelector('img');if(i)i.src=window.IMG?.logo||''};
 const LOGO='<span class="lo2"><img alt="CIPF"></span><h1>Produits et essais</h1>';
 
 /* ---------- consultation sans connexion ---------- */
@@ -204,7 +204,7 @@ async function deposer(D,nom,J){
     if((await f.getFile()).size!==new Blob([J]).size)throw 0} // relu : le fichier est complet
   catch(e){console.warn('dossier',e?.name);throw{msg:e?.name==='NotFoundError'?`Le dossier « ${D.name} » est introuvable. Il a peut-être été déplacé : choisis-le à nouveau.`:`Impossible d'écrire dans « ${D.name} ». Vérifie que OneDrive est ouvert, ou télécharge le fichier.`}}}
 const lesDonnees=async()=>{await Promise.all(COLS.map(relire));const S={lisez_moi:"Sauvegarde des données : ce fichier ne se lit pas directement. Pour l'utiliser : application Produits et essais CIPF, onglet Sauvegardes, Remettre une sauvegarde des données.",application:'CIPF produits et essais',date:new Date().toISOString(),donnees:{...Object.fromEntries(COLS.map(c=>[c,Object.fromEntries(T[c])])),fichiers:await fichiers()}},J=JSON.stringify(S);
-    const n=new Date(),jour=jourF(n),bilan=`${T.produits.size} produits, ${T.essais.size} essais, ${T.mouvements.size} mouvements`;return{J,n,jour,bilan}};
+    const n=new Date(),jour=jourF(n),bilan=`${T.produits.size} produits, ${T.essais.size-T.essais.has('_types')} essais, ${T.mouvements.size} mouvements`;return{J,n,jour,bilan}};
 const X={fermer:()=>fen.close(),menu,sortir,sonder:async b=>{b.disabled=true;b.textContent='Vérification…';await verifNuage();if(b.isConnected)etatNuage()},
   mdp:()=>voir(`<h2>Changer mon mot de passe</h2><label>Nouveau mot de passe<input id="m-1" type="password" autocomplete="new-password"></label><label>Encore une fois<input id="m-2" type="password" autocomplete="new-password"></label><p id="c2-e" role="alert"></p><div class="pied row"><button type="button" data-x="menu">Retour</button><button class="p" type="submit">Enregistrer</button></div>`,async()=>{
     const a=$('m-1').value;if(a.length<8)throw{msg:'Au moins 8 caractères.'};if(a!==$('m-2').value)throw{msg:'Les deux mots de passe sont différents.'};
